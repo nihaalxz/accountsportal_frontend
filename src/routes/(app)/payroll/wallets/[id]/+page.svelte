@@ -27,7 +27,6 @@
 		Calendar,
 		X,
 		Send,
-		PlusCircle,
 		MinusCircle,
 		SlidersHorizontal,
 		RefreshCw,
@@ -452,14 +451,6 @@
 					<span>Pay Salary</span>
 				</Button>
 				{#if hasRole('master_accountant')}
-					<Button
-						variant="outline"
-						class="h-8.5 rounded-xl font-semibold text-xs cursor-pointer flex items-center gap-1 border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10"
-						onclick={() => openAdjustModal('ExtraIncentive')}
-					>
-						<PlusCircle class="h-3.5 w-3.5" />
-						<span>Incentive</span>
-					</Button>
 					<Button
 						variant="outline"
 						class="h-8.5 rounded-xl font-semibold text-xs cursor-pointer flex items-center gap-1 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
