@@ -85,7 +85,15 @@
 			]);
 			dashboard = walletsData;
 			if (scheduleData) schedule = scheduleData;
+			// Debug: log response shape to console
+			console.debug('[Wallets] dashboard loaded:', JSON.stringify({
+				walletCount: walletsData?.wallets?.length ?? 'undefined',
+				owedCount: walletsData?.owedStaffCount,
+				settledCount: walletsData?.settledStaffCount,
+				keys: walletsData ? Object.keys(walletsData) : []
+			}));
 		} catch (err: any) {
+			console.error('[Wallets] load error:', err);
 			error = err?.message || 'Failed to load staff salary wallets.';
 		} finally {
 			loading = false;
@@ -361,8 +369,14 @@
 				<span class="text-xs font-medium">Loading staff salary wallets...</span>
 			</div>
 		{:else if filteredWallets.length === 0}
-			<div class="p-12 text-center text-muted-foreground text-xs">
-				No staff salary wallets match your current filters. Configure a profile in the <strong>Salary Profiles</strong> tab first.
+			<div class="p-12 text-center text-muted-foreground text-xs space-y-2">
+				{#if (dashboard?.wallets?.length ?? 0) === 0 && ((dashboard?.owedStaffCount ?? 0) + (dashboard?.advanceStaffCount ?? 0) + (dashboard?.settledStaffCount ?? 0)) > 0}
+					<p class="text-destructive font-semibold">⚠ Wallets data received but list is empty — please check browser console (F12) for details.</p>
+				{:else if (dashboard?.wallets?.length ?? 0) > 0}
+					<p>No wallets match the current <strong>portal</strong> / <strong>balance</strong> filters — try <strong>All Portals</strong> + <strong>All Balances</strong>.</p>
+				{:else}
+					<p>No staff salary wallets found. Configure a profile in the <strong>Salary Profiles</strong> tab first.</p>
+				{/if}
 			</div>
 		{:else}
 			<div class="overflow-x-auto">
