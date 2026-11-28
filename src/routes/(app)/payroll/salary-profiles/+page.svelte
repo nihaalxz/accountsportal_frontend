@@ -6,20 +6,17 @@
 		getAllStaffUsers,
 		getSalaryProfiles,
 		createSalaryProfile,
-		updateSalaryProfile,
-		getSalaryRevisions
+		updateSalaryProfile
 	} from '$features/payroll/services/payroll-api';
 	import type {
 		UnifiedStaffUser,
 		SalaryProfile,
-		SalaryRevision,
 		CreateSalaryProfilePayload,
 		UpdateSalaryProfilePayload
 	} from '$features/payroll/types';
 	import {
 		Plus,
 		Search,
-		History,
 		Edit3,
 		Send,
 		AlertCircle,
@@ -42,11 +39,8 @@
 	// Modals state
 	let showCreateModal = $state(false);
 	let showEditModal = $state(false);
-	let showHistoryModal = $state(false);
 
 	let selectedProfile = $state<SalaryProfile | null>(null);
-	let revisions = $state<SalaryRevision[]>([]);
-	let loadingRevisions = $state(false);
 
 	const todayStr = new Date().toISOString().slice(0, 10);
 	const isMasterAccountant = $derived(!!$currentUser && hasRole('master_accountant'));
@@ -210,19 +204,6 @@
 			error = err?.message || 'Failed to update salary profile';
 		} finally {
 			submittingEdit = false;
-		}
-	}
-
-	async function openHistoryModal(profile: SalaryProfile) {
-		selectedProfile = profile;
-		showHistoryModal = true;
-		loadingRevisions = true;
-		try {
-			revisions = await getSalaryRevisions(profile.id);
-		} catch (err: any) {
-			error = err?.message || 'Failed to fetch revision history';
-		} finally {
-			loadingRevisions = false;
 		}
 	}
 
@@ -410,13 +391,6 @@
 											title={isMasterAccountant ? 'Edit Salary (Revision)' : 'Only Master Accountant has authority to revise salary profiles'}
 										>
 											<Edit3 class="h-4 w-4" />
-										</button>
-										<button
-											onclick={() => openHistoryModal(profile)}
-											class="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-											title="Salary History"
-										>
-											<History class="h-4 w-4" />
 										</button>
 										<button
 											onclick={() => navigateToPayout(profile)}
@@ -727,76 +701,6 @@
 					</button>
 				</div>
 			</form>
-		</div>
-	</div>
-{/if}
-
-<!-- Modal: Salary Revision History -->
-{#if showHistoryModal && selectedProfile}
-	<div class="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
-		<div class="bg-card border border-border rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-			<div class="flex items-center justify-between p-5 border-b border-border">
-				<div>
-					<h2 class="text-base font-bold text-foreground">Salary Revision History</h2>
-					<p class="text-xs text-muted-foreground mt-0.5">{selectedProfile.employeeName} ({selectedProfile.employeeCode})</p>
-				</div>
-				<button onclick={() => (showHistoryModal = false)} class="text-muted-foreground hover:text-foreground">
-					<X class="h-5 w-5" />
-				</button>
-			</div>
-			<div class="p-6 max-h-[70vh] overflow-y-auto space-y-4">
-				{#if selectedProfile.remarks}
-					<div class="p-3 rounded-xl bg-muted/40 border border-border text-xs">
-						<span class="text-[10px] font-bold uppercase text-muted-foreground block mb-0.5">Profile Remarks</span>
-						<span class="text-foreground">{selectedProfile.remarks}</span>
-					</div>
-				{/if}
-				{#if loadingRevisions}
-					<div class="p-8 text-center text-muted-foreground flex flex-col items-center gap-2">
-						<RefreshCw class="h-5 w-5 animate-spin text-primary" />
-						<span class="text-xs">Loading revision log...</span>
-					</div>
-				{:else if revisions.length === 0}
-					<div class="p-8 text-center text-muted-foreground text-xs">
-						No revision history recorded for this profile yet.
-					</div>
-				{:else}
-					<div class="space-y-3">
-						{#each revisions as rev}
-							<div class="p-4 rounded-xl border border-border bg-muted/20 space-y-2">
-								<div class="flex items-center justify-between text-xs font-bold text-foreground">
-									<span>{rev.reason}</span>
-									<span class="text-muted-foreground font-normal">{new Date(rev.effectiveDate).toLocaleDateString()}</span>
-								</div>
-								<div class="grid grid-cols-2 gap-4 text-xs">
-									<div class="p-2.5 rounded-lg bg-card border border-border">
-										<div class="text-[10px] text-muted-foreground font-semibold uppercase">Basic Salary</div>
-										<div class="flex items-center gap-2 mt-1">
-											<span class="line-through text-muted-foreground">{formatCurrency(rev.oldBasicSalary, selectedProfile.currency)}</span>
-											<span class="font-bold text-emerald-600 dark:text-emerald-400">➜ {formatCurrency(rev.newBasicSalary, selectedProfile.currency)}</span>
-										</div>
-									</div>
-									<div class="p-2.5 rounded-lg bg-card border border-border">
-										<div class="text-[10px] text-muted-foreground font-semibold uppercase">Monthly Incentive</div>
-										<div class="flex items-center gap-2 mt-1">
-											<span class="line-through text-muted-foreground">{formatCurrency(rev.oldMonthlyIncentive, selectedProfile.currency)}</span>
-											<span class="font-bold text-emerald-600 dark:text-emerald-400">➜ {formatCurrency(rev.newMonthlyIncentive, selectedProfile.currency)}</span>
-										</div>
-									</div>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</div>
-			<div class="p-4 border-t border-border bg-muted/10 text-right">
-				<button
-					onclick={() => (showHistoryModal = false)}
-					class="h-9 px-4 rounded-xl border border-border text-xs font-bold hover:bg-muted transition-colors cursor-pointer"
-				>
-					Close
-				</button>
-			</div>
 		</div>
 	</div>
 {/if}
