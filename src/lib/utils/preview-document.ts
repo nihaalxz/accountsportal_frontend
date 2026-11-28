@@ -41,6 +41,10 @@ export async function previewDocument(
 			toast.error(err?.message || 'Failed to open quotation PDF.');
 		}
 		return;
+	} else if (cleanType.includes('salary-slip') || cleanType.includes('payslip')) {
+		baseUrl = BACKEND_API_URL || 'http://localhost:5028';
+		const id = typeof idOrFilters === 'number' || typeof idOrFilters === 'string' ? idOrFilters : (filters as any)?.id || '';
+		endpoint = `/api/documents/payroll/slip/${id}/pdf`;
 	} else if (cleanType.includes('accounts-receipt')) {
 		baseUrl = BACKEND_API_URL || 'http://localhost:5028';
 		if (category === 'list' || category === 'report') {
@@ -89,6 +93,7 @@ export async function previewDocument(
 		else if (cleanType.includes('supplier')) normalizedType = 'supplier-statement';
 		else if (cleanType.includes('salesmen-summary') || cleanType.includes('salesman-summary')) normalizedType = 'salesmen-summary';
 		else if (cleanType.includes('salesman-detail')) normalizedType = 'salesman-detail';
+		else if (cleanType.includes('staff-wallet') || cleanType.includes('salary-wallet')) normalizedType = 'staff-wallet-statement';
 		else if (cleanType.includes('payment') || cleanType.includes('expense')) normalizedType = 'payments';
 		else if (cleanType.includes('transaction') || cleanType.includes('return')) normalizedType = 'transactions';
 		else if (cleanType.includes('approval') || cleanType.includes('pending')) normalizedType = 'pending-approvals';

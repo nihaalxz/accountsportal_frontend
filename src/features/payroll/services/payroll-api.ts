@@ -7,7 +7,16 @@ import type {
 	UpdateSalaryProfilePayload,
 	SalaryPayment,
 	CreateSalaryPaymentPayload,
-	UpdateSalaryPaymentStatusPayload
+	UpdateSalaryPaymentStatusPayload,
+	StaffWalletsDashboard,
+	StaffWalletStatement,
+	MonthlyAccrualPreviewItem,
+	RunMonthlyAccrualPayload,
+	RunMonthlyAccrualResponse,
+	WalletAdjustmentPayload,
+	StaffWalletTransaction,
+	PayrollSchedule,
+	UpdatePayrollSchedulePayload
 } from '../types';
 
 export async function getAllStaffUsers(signal?: AbortSignal): Promise<UnifiedStaffUser[]> {
@@ -138,6 +147,79 @@ export async function updateSalaryPaymentStatus(
 	signal?: AbortSignal
 ): Promise<SalaryPayment> {
 	return apiFetch<SalaryPayment>(`api/Payroll/payments/${id}/status`, {
+		method: 'PUT',
+		body: JSON.stringify(payload),
+		signal
+	});
+}
+
+export async function getStaffWallets(
+	portalType?: string,
+	status?: string,
+	signal?: AbortSignal
+): Promise<StaffWalletsDashboard> {
+	const params = new URLSearchParams();
+	if (portalType && portalType !== 'all') params.append('portalType', portalType);
+	if (status && status !== 'all') params.append('status', status);
+	const query = params.toString() ? `?${params.toString()}` : '';
+	return apiFetch<StaffWalletsDashboard>(`api/Payroll/wallets${query}`, { signal });
+}
+
+export async function getStaffWalletStatement(
+	profileId: number,
+	month?: number,
+	year?: number,
+	type?: string,
+	signal?: AbortSignal
+): Promise<StaffWalletStatement> {
+	const params = new URLSearchParams();
+	if (month) params.append('month', month.toString());
+	if (year) params.append('year', year.toString());
+	if (type && type !== 'all') params.append('type', type);
+	const query = params.toString() ? `?${params.toString()}` : '';
+	return apiFetch<StaffWalletStatement>(`api/Payroll/wallets/${profileId}/statement${query}`, { signal });
+}
+
+export async function previewMonthlyAccrual(
+	month: number,
+	year: number,
+	signal?: AbortSignal
+): Promise<MonthlyAccrualPreviewItem[]> {
+	return apiFetch<MonthlyAccrualPreviewItem[]>(`api/Payroll/accruals/preview?month=${month}&year=${year}`, { signal });
+}
+
+export async function runMonthlyAccrual(
+	payload: RunMonthlyAccrualPayload,
+	signal?: AbortSignal
+): Promise<RunMonthlyAccrualResponse> {
+	return apiFetch<RunMonthlyAccrualResponse>('api/Payroll/accruals', {
+		method: 'POST',
+		body: JSON.stringify(payload),
+		signal
+	});
+}
+
+export async function recordWalletAdjustment(
+	profileId: number,
+	payload: WalletAdjustmentPayload,
+	signal?: AbortSignal
+): Promise<StaffWalletTransaction> {
+	return apiFetch<StaffWalletTransaction>(`api/Payroll/wallets/${profileId}/adjustments`, {
+		method: 'POST',
+		body: JSON.stringify(payload),
+		signal
+	});
+}
+
+export async function getPayrollSchedule(signal?: AbortSignal): Promise<PayrollSchedule> {
+	return apiFetch<PayrollSchedule>('api/Payroll/schedule', { signal });
+}
+
+export async function updatePayrollSchedule(
+	payload: UpdatePayrollSchedulePayload,
+	signal?: AbortSignal
+): Promise<PayrollSchedule> {
+	return apiFetch<PayrollSchedule>('api/Payroll/schedule', {
 		method: 'PUT',
 		body: JSON.stringify(payload),
 		signal

@@ -168,8 +168,9 @@ export const navigationItems: NavigationItem[] = [
 		label: 'Payroll',
 		route: '/payroll',
 		icon: Wallet,
-		requiredRole: 'master_accountant',
+		requiredRole: 'accounts',
 		children: [
+			{ label: 'Salary Wallets', route: '/payroll/wallets' },
 			{ label: 'Salary Profiles', route: '/payroll/salary-profiles' },
 			{ label: 'Payroll History', route: '/payroll/history' }
 		]

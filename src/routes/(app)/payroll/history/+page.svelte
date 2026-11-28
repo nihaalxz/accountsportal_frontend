@@ -2,6 +2,10 @@
 	import { onMount } from 'svelte';
 	import { getSalaryPayments } from '$features/payroll/services/payroll-api';
 	import type { SalaryPayment } from '$features/payroll/types';
+	import PaginationBar from '$lib/components/PaginationBar.svelte';
+	import { paginate } from '$lib/utils/pagination';
+	import { previewDocument } from '$lib/utils/preview-document';
+	import { toast } from '$lib/stores/toast';
 	import {
 		History,
 		Search,
@@ -23,6 +27,8 @@
 	let filterStatus = $state<string>('all');
 	let filterPortal = $state<string>('all');
 	let searchQuery = $state<string>('');
+	let currentPage = $state<number>(1);
+	let pageSize = $state<number>(20);
 
 	let selectedPayment = $state<SalaryPayment | null>(null);
 
@@ -62,6 +68,8 @@
 		});
 	});
 
+	const pagedPayments = $derived.by(() => paginate(filteredPayments(), currentPage, pageSize));
+
 	function formatCurrency(val: number, curr = 'BHD') {
 		return `${curr} ${(val || 0).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
 	}
@@ -71,82 +79,9 @@
 		'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
 	];
 
-	function exportSalarySlipPdf(p: SalaryPayment) {
-		const printWindow = window.open('', '_blank', 'width=850,height=950');
-		if (!printWindow) return;
-
-		const monthName = months[p.payrollMonth - 1];
-		const paidFrom = p.paymentMethod === 'Cash Account' ? (p.cashAccountName || 'Cash Account') : (p.bankAccountName || 'Bank Account');
-		const grossEarnings = (p.basicSalary || 0) + (p.incentive || 0) + (p.bonus || 0) + (p.allowance || 0);
-		const remarksHtml = p.remarks
-			? '<div style="font-size:11px; color:#475569; background:#f8fafc; padding:10px 14px; border-radius:6px; border:1px solid #e2e8f0; margin-bottom: 20px;"><strong>Remarks / Voucher Notes:</strong> ' + p.remarks + '</div>'
-			: '';
-
-		const htmlParts = [
-			'<!DOCTYPE html><html><head><title>Salary Slip - ', p.employeeName, ' (', monthName, ' ', p.payrollYear, ')</title>',
-			'<style>',
-			'@page { size: A4; margin: 15mm; }',
-			'body { font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #fff; }',
-			'.container { max-width: 750px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 36px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }',
-			'.header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 20px; margin-bottom: 24px; }',
-			'.logo { height: 55px; object-fit: contain; }',
-			'.company-title { text-align: right; }',
-			'.company-title h1 { margin: 0; font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: 0.5px; }',
-			'.company-title p { margin: 4px 0 0 0; font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }',
-			'.document-badge { display: inline-block; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 20px; margin-top: 6px; }',
-			'.details-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin-bottom: 24px; }',
-			'.detail-item { font-size: 12px; }',
-			'.detail-label { color: #64748b; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }',
-			'.detail-value { color: #0f172a; font-weight: 700; margin-top: 3px; }',
-			'.tables-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-bottom: 24px; }',
-			'table { width: 100%; border-collapse: collapse; font-size: 12px; }',
-			'th { background: #f1f5f9; color: #334155; font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 8px 12px; text-align: left; }',
-			'td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; }',
-			'.text-right { text-align: right; }',
-			'.total-row td { font-weight: 700; border-top: 2px solid #cbd5e1; border-bottom: none; background: #f8fafc; }',
-			'.net-banner { background: #0f172a; color: #fff; border-radius: 8px; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }',
-			'.net-label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }',
-			'.net-amount { font-size: 22px; font-weight: 900; color: #f59e0b; font-family: monospace; }',
-			'.footer { margin-top: 32px; text-align: center; font-size: 10px; color: #94a3b8; }',
-			'@media print { body { padding: 0; } .container { border: none; box-shadow: none; padding: 0; } }',
-			'</style>',
-			'</head><body>',
-			'<div class="container">',
-			'<div class="header"><div><img src="https://admin.texastravelsbh.com/assets/images/texas-logo.png" alt="Texas Travels" class="logo" /></div>',
-			'<div class="company-title"><h1>TEXAS TRAVELS & TOURISM</h1><p>Official Payslip Voucher</p><div class="document-badge">Ref: ', (p.transactionReference || ('PAY-' + p.id)), '</div></div></div>',
-			'<div class="details-grid">',
-			'<div class="detail-item"><div class="detail-label">Employee Name</div><div class="detail-value">', p.employeeName, '</div></div>',
-			'<div class="detail-item"><div class="detail-label">Employee Code</div><div class="detail-value">', p.employeeCode, '</div></div>',
-			'<div class="detail-item"><div class="detail-label">Department / Portal</div><div class="detail-value">', p.portalType, ' Staff</div></div>',
-			'<div class="detail-item"><div class="detail-label">Pay Period</div><div class="detail-value">', monthName, ' ', p.payrollYear, '</div></div>',
-			'<div class="detail-item"><div class="detail-label">Payment Date</div><div class="detail-value">', new Date(p.paymentDate).toLocaleDateString(), '</div></div>',
-			'<div class="detail-item"><div class="detail-label">Payment Channel</div><div class="detail-value">', p.paymentMethod, ' (', paidFrom, ')</div></div>',
-			'</div>',
-			'<div class="tables-grid">',
-			'<div><table><thead><tr><th>Earnings</th><th class="text-right">Amount (BHD)</th></tr></thead><tbody>',
-			'<tr><td>Basic Salary</td><td class="text-right">', p.basicSalary.toFixed(3), '</td></tr>',
-			'<tr><td>Incentive</td><td class="text-right">', p.incentive.toFixed(3), '</td></tr>',
-			'<tr><td>Bonus</td><td class="text-right">', p.bonus.toFixed(3), '</td></tr>',
-			'<tr><td>Allowance</td><td class="text-right">', p.allowance.toFixed(3), '</td></tr>',
-			'<tr class="total-row"><td>Gross Earnings</td><td class="text-right">', grossEarnings.toFixed(3), '</td></tr>',
-			'</tbody></table></div>',
-			'<div><table><thead><tr><th>Deductions</th><th class="text-right">Amount (BHD)</th></tr></thead><tbody>',
-			'<tr><td>Salary Deduction</td><td class="text-right">', p.deduction.toFixed(3), '</td></tr>',
-			'<tr class="total-row"><td>Total Deductions</td><td class="text-right">', p.deduction.toFixed(3), '</td></tr>',
-			'</tbody></table></div>',
-			'</div>',
-			'<div class="net-banner"><div class="net-label">Net Salary Paid</div><div class="net-amount">BHD ', p.netSalary.toFixed(3), '</div></div>',
-			remarksHtml,
-			'<div class="footer">This is a computer-generated salary slip created by Texas Accounts Portal.</div>',
-			'</div>',
-			'<' + 'script' + '>',
-			'window.onload = function() { setTimeout(function() { window.print(); }, 400); };',
-			'<' + '/script' + '>',
-			'</body></html>'
-		];
-
-		printWindow.document.write(htmlParts.join(''));
-		printWindow.document.close();
+	async function exportSalarySlipPdf(p: SalaryPayment) {
+		toast.info('Generating PDF salary slip...');
+		await previewDocument('receipt', 'salary-slip', p.id);
 	}
 </script>
 
@@ -187,6 +122,7 @@
 			<!-- Status Filter -->
 			<select
 				bind:value={filterStatus}
+				onchange={() => (currentPage = 1)}
 				class="h-9 px-3 rounded-xl border border-input bg-background text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 			>
 				<option value="all">All Statuses</option>
@@ -198,12 +134,14 @@
 			<!-- Portal Filter -->
 			<select
 				bind:value={filterPortal}
+				onchange={() => (currentPage = 1)}
 				class="h-9 px-3 rounded-xl border border-input bg-background text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 			>
 				<option value="all">All Portals</option>
 				<option value="Account">Accounts Staff</option>
 				<option value="Sales">Sales Staff</option>
 				<option value="Operational">Operational Staff</option>
+				<option value="Other">Other Staff (Non-Portal)</option>
 			</select>
 		</div>
 
@@ -213,6 +151,7 @@
 			<input
 				type="text"
 				bind:value={searchQuery}
+				oninput={() => (currentPage = 1)}
 				placeholder="Search employee, ref, code..."
 				class="w-full h-9 pl-9 pr-4 rounded-xl border border-input bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 			/>
@@ -250,7 +189,7 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-border">
-						{#each filteredPayments() as p}
+						{#each pagedPayments.items as p}
 							{@const statusStr = p.status}
 							{@const portalStr = p.portalType}
 							{@const methodStr = p.paymentMethod}
@@ -268,7 +207,8 @@
 										class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider
 										{portalStr === 'Account' ? 'bg-blue-500/10 text-blue-600' : ''}
 										{portalStr === 'Sales' ? 'bg-amber-500/10 text-amber-600' : ''}
-										{portalStr === 'Operational' ? 'bg-purple-500/10 text-purple-600' : ''}"
+										{portalStr === 'Operational' ? 'bg-purple-500/10 text-purple-600' : ''}
+										{portalStr === 'Other' ? 'bg-teal-500/10 text-teal-600' : ''}"
 									>
 										{portalStr}
 									</span>
@@ -324,6 +264,23 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if !loading && filteredPayments().length > 0}
+		<PaginationBar
+			page={pagedPayments.safePage}
+			{pageSize}
+			totalItems={pagedPayments.totalItems}
+			totalPages={pagedPayments.totalPages}
+			start={pagedPayments.start}
+			end={pagedPayments.end}
+			{loading}
+			onPageChange={(next) => (currentPage = next)}
+			onPageSizeChange={(nextSize) => {
+				pageSize = nextSize;
+				currentPage = 1;
+			}}
+		/>
+	{/if}
 </div>
 
 <!-- Modal: View Payment Details -->

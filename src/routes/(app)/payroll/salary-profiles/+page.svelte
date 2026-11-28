@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { hasRole, currentUser } from '$lib/stores/auth';
 	import {
 		getAllStaffUsers,
 		getSalaryProfiles,
@@ -48,17 +49,21 @@
 	let loadingRevisions = $state(false);
 
 	const todayStr = new Date().toISOString().slice(0, 10);
+	const isMasterAccountant = $derived(!!$currentUser && hasRole('master_accountant'));
 
 	// Create Form state
 	let createForm = $state<CreateSalaryProfilePayload>({
 		portalType: 'Account',
 		portalUserId: 0,
-		employeeCode: '',
+		employeeName: '',
+		employeeEmail: '',
+		designation: '',
 		basicSalary: 0,
 		defaultMonthlyIncentive: 0,
 		currency: 'BHD',
 		effectiveFrom: todayStr,
-		remarks: ''
+		remarks: '',
+		openingBalance: 0
 	});
 	let submittingCreate = $state(false);
 
@@ -82,7 +87,7 @@
 		try {
 			const [profRes, staffRes] = await Promise.all([
 				getSalaryProfiles(),
-				getAllStaffUsers()
+				hasRole('master_accountant') ? getAllStaffUsers() : Promise.resolve([])
 			]);
 			profiles = profRes;
 			staffUsers = staffRes;
@@ -124,19 +129,27 @@
 		createForm = {
 			portalType: 'Account',
 			portalUserId: 0,
-			employeeCode: 'EMP-' + Math.floor(1000 + Math.random() * 9000),
+			employeeName: '',
+			employeeEmail: '',
+			designation: '',
 			basicSalary: 0,
 			defaultMonthlyIncentive: 0,
 			currency: 'BHD',
 			effectiveFrom: todayStr,
-			remarks: ''
+			remarks: '',
+			openingBalance: 0
 		};
 		showCreateModal = true;
 	}
 
 	async function handleCreateSubmit(e: Event) {
 		e.preventDefault();
-		if (!createForm.portalUserId || createForm.portalUserId === 0) {
+		if (createForm.portalType === 'Other') {
+			if (!createForm.employeeName || !createForm.employeeName.trim()) {
+				error = 'Please enter the staff member name.';
+				return;
+			}
+		} else if (!createForm.portalUserId || createForm.portalUserId === 0) {
 			error = 'Please select a staff member.';
 			return;
 		}
@@ -148,7 +161,11 @@
 		submittingCreate = true;
 		error = null;
 		try {
-			await createSalaryProfile(createForm);
+			await createSalaryProfile({
+				...createForm,
+				currency: 'BHD',
+				portalUserId: createForm.portalType === 'Other' ? 0 : createForm.portalUserId
+			});
 			showCreateModal = false;
 			successMsg = 'Salary profile created successfully.';
 			setTimeout(() => (successMsg = null), 4000);
@@ -161,6 +178,7 @@
 	}
 
 	function openEditModal(profile: SalaryProfile) {
+		if (!isMasterAccountant) return;
 		selectedProfile = profile;
 		editForm = {
 			newBasicSalary: profile.basicSalary,
@@ -231,7 +249,9 @@
 		</div>
 		<button
 			onclick={openCreateModal}
-			class="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 transition-all cursor-pointer shadow-sm shrink-0"
+			disabled={!isMasterAccountant}
+			title={isMasterAccountant ? 'Configure New Salary Profile' : 'Only Master Accountant has authority to configure salary profiles'}
+			class="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 transition-all cursor-pointer shadow-sm shrink-0 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-primary"
 		>
 			<Plus class="h-4 w-4" />
 			<span>Configure New Profile</span>
@@ -290,6 +310,13 @@
 			>
 				Operational Staff
 			</button>
+			<button
+				onclick={() => (selectedPortal = 'Other')}
+				class="px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex-1 md:flex-initial text-center
+					{selectedPortal === 'Other' ? 'bg-card text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
+			>
+				Other Staff
+			</button>
 		</div>
 
 		<!-- Search Input -->
@@ -327,6 +354,7 @@
 							<th class="py-3 px-4">Emp Code</th>
 							<th class="py-3 px-4 text-right">Basic Salary</th>
 							<th class="py-3 px-4 text-right">Monthly Incentive</th>
+							<th class="py-3 px-4 text-right">Wallet</th>
 							<th class="py-3 px-4">Effective Date</th>
 							<th class="py-3 px-4 text-center">Status</th>
 							<th class="py-3 px-4 text-right">Actions</th>
@@ -337,14 +365,17 @@
 							<tr class="hover:bg-muted/30 transition-colors">
 								<td class="py-3.5 px-4 font-semibold text-foreground">
 									<div>{profile.employeeName}</div>
-									<div class="text-[10px] text-muted-foreground font-normal">{profile.employeeEmail}</div>
+									<div class="text-[10px] text-muted-foreground font-normal">
+										{#if profile.designation}{profile.designation}{profile.employeeEmail ? ' · ' : ''}{/if}{profile.employeeEmail}
+									</div>
 								</td>
 								<td class="py-3.5 px-4">
 									<span
 										class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider
 										{profile.portalType === 'Account' ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' : ''}
 										{profile.portalType === 'Sales' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : ''}
-										{profile.portalType === 'Operational' ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400' : ''}"
+										{profile.portalType === 'Operational' ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400' : ''}
+										{profile.portalType === 'Other' ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400' : ''}"
 									>
 										{profile.portalType}
 									</span>
@@ -355,6 +386,9 @@
 								</td>
 								<td class="py-3.5 px-4 text-right font-semibold text-emerald-600 dark:text-emerald-400">
 									{formatCurrency(profile.defaultMonthlyIncentive, profile.currency)}
+								</td>
+								<td class="py-3.5 px-4 text-right font-mono font-bold {profile.wallet < 0 ? 'text-destructive' : profile.wallet > 0 ? 'text-emerald-600' : 'text-muted-foreground'}">
+									{profile.wallet > 0 ? '+' : profile.wallet < 0 ? '-' : ''}{formatCurrency(Math.abs(profile.wallet || 0), profile.currency)}
 								</td>
 								<td class="py-3.5 px-4 text-muted-foreground">
 									{new Date(profile.effectiveFrom).toLocaleDateString()}
@@ -371,8 +405,9 @@
 									<div class="flex items-center justify-end gap-1">
 										<button
 											onclick={() => openEditModal(profile)}
-											class="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-											title="Edit Salary (Revision)"
+											disabled={!isMasterAccountant}
+											class="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+											title={isMasterAccountant ? 'Edit Salary (Revision)' : 'Only Master Accountant has authority to revise salary profiles'}
 										>
 											<Edit3 class="h-4 w-4" />
 										</button>
@@ -413,14 +448,19 @@
 			</div>
 			<form onsubmit={handleCreateSubmit} class="p-6 space-y-4">
 				<div>
-					<span class="block text-xs font-semibold text-foreground mb-1">Target Portal</span>
-					<div class="grid grid-cols-3 gap-2">
-						{#each ['Account', 'Sales', 'Operational'] as portal}
+					<span class="block text-xs font-semibold text-foreground mb-1">Staff Type / Portal</span>
+					<div class="grid grid-cols-4 gap-2">
+						{#each ['Account', 'Sales', 'Operational', 'Other'] as portal}
 							<button
 								type="button"
 								onclick={() => {
 									createForm.portalType = portal as any;
 									createForm.portalUserId = 0;
+									if (portal !== 'Other') {
+										createForm.employeeName = '';
+										createForm.employeeEmail = '';
+										createForm.designation = '';
+									}
 								}}
 								class="py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer
 									{createForm.portalType === portal
@@ -433,52 +473,74 @@
 					</div>
 				</div>
 
-				<div>
-					<label for="create-employee-select" class="block text-xs font-semibold text-foreground mb-1">Select Employee</label>
-					<select
-						id="create-employee-select"
-						bind:value={createForm.portalUserId}
-						required
-						class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
-					>
-						<option value={0}>-- Select Staff Member --</option>
-						{#each availableStaffForCreate as user}
-							<option value={user.portalUserId}>
-								{user.name} ({user.email})
-							</option>
-						{/each}
-					</select>
-					{#if availableStaffForCreate.length === 0}
-						<p class="text-[11px] text-muted-foreground mt-1">No unassigned {createForm.portalType} staff members available.</p>
-					{/if}
-				</div>
-
-				<div class="grid grid-cols-2 gap-4">
+				{#if createForm.portalType === 'Other'}
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+						<div>
+							<label for="create-other-name" class="block text-xs font-semibold text-foreground mb-1">Staff Name <span class="text-destructive">*</span></label>
+							<input
+								id="create-other-name"
+								type="text"
+								placeholder="e.g. Rashid Khan"
+								bind:value={createForm.employeeName}
+								required
+								class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+							/>
+						</div>
+						<div>
+							<label for="create-other-role" class="block text-xs font-semibold text-foreground mb-1">Role / Designation</label>
+							<input
+								id="create-other-role"
+								type="text"
+								list="other-staff-roles"
+								placeholder="e.g. Driver, Cleaner"
+								bind:value={createForm.designation}
+								class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+							/>
+							<datalist id="other-staff-roles">
+								<option value="Driver"></option>
+								<option value="Cleaner"></option>
+								<option value="Office Boy"></option>
+								<option value="Messenger"></option>
+								<option value="Security"></option>
+								<option value="Helper"></option>
+							</datalist>
+						</div>
+					</div>
 					<div>
-						<label for="create-code-input" class="block text-xs font-semibold text-foreground mb-1">Employee Code</label>
+						<label for="create-other-contact" class="block text-xs font-semibold text-foreground mb-1">Phone / Email (Optional)</label>
 						<input
-							id="create-code-input"
+							id="create-other-contact"
 							type="text"
-							bind:value={createForm.employeeCode}
-							required
+							placeholder="Optional mobile or email"
+							bind:value={createForm.employeeEmail}
 							class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 						/>
 					</div>
+				{:else}
 					<div>
-						<label for="create-currency-input" class="block text-xs font-semibold text-foreground mb-1">Currency</label>
-						<input
-							id="create-currency-input"
-							type="text"
-							bind:value={createForm.currency}
+						<label for="create-employee-select" class="block text-xs font-semibold text-foreground mb-1">Select Employee</label>
+						<select
+							id="create-employee-select"
+							bind:value={createForm.portalUserId}
 							required
 							class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
-						/>
+						>
+							<option value={0}>-- Select Staff Member --</option>
+							{#each availableStaffForCreate as user}
+								<option value={user.portalUserId}>
+									{user.name} ({user.email})
+								</option>
+							{/each}
+						</select>
+						{#if availableStaffForCreate.length === 0}
+							<p class="text-[11px] text-muted-foreground mt-1">No unassigned {createForm.portalType} staff members available.</p>
+						{/if}
 					</div>
-				</div>
+				{/if}
 
 				<div class="grid grid-cols-2 gap-4">
 					<div>
-						<label for="create-basic-input" class="block text-xs font-semibold text-foreground mb-1">Basic Salary</label>
+						<label for="create-basic-input" class="block text-xs font-semibold text-foreground mb-1">Basic Salary (BHD)</label>
 						<input
 							id="create-basic-input"
 							type="number"
@@ -489,7 +551,7 @@
 						/>
 					</div>
 					<div>
-						<label for="create-incentive-input" class="block text-xs font-semibold text-foreground mb-1">Monthly Incentive</label>
+						<label for="create-incentive-input" class="block text-xs font-semibold text-foreground mb-1">Monthly Incentive (BHD)</label>
 						<input
 							id="create-incentive-input"
 							type="number"
@@ -501,6 +563,32 @@
 					</div>
 				</div>
 
+
+				<div class="grid grid-cols-2 gap-4">
+					<div>
+						<label for="create-opening-input" class="block text-xs font-semibold text-foreground mb-1">
+							Opening Balance (Optional)
+							<span class="text-[10px] font-normal text-muted-foreground">(- owed / + paid)</span>
+						</label>
+						<input
+							id="create-opening-input"
+							type="number"
+							step="0.001"
+							bind:value={createForm.openingBalance}
+							class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+						/>
+					</div>
+					<div>
+						<label for="create-effective-input" class="block text-xs font-semibold text-foreground mb-1">Effective From</label>
+						<input
+							id="create-effective-input"
+							type="date"
+							bind:value={createForm.effectiveFrom}
+							required
+							class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+						/>
+					</div>
+				</div>
 
 				<div>
 					<label for="create-remarks-input" class="block text-xs font-semibold text-foreground mb-1">Remarks (Optional)</label>
@@ -609,6 +697,16 @@
 					/>
 				</div>
 
+				<div>
+					<label for="edit-remarks-input" class="block text-xs font-semibold text-foreground mb-1">Profile Remarks (Optional)</label>
+					<textarea
+						id="edit-remarks-input"
+						bind:value={editForm.remarks}
+						rows="2"
+						class="w-full p-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+					></textarea>
+				</div>
+
 				<div class="flex items-center justify-end gap-3 pt-3 border-t border-border">
 					<button
 						type="button"
@@ -646,7 +744,13 @@
 					<X class="h-5 w-5" />
 				</button>
 			</div>
-			<div class="p-6 max-h-[70vh] overflow-y-auto">
+			<div class="p-6 max-h-[70vh] overflow-y-auto space-y-4">
+				{#if selectedProfile.remarks}
+					<div class="p-3 rounded-xl bg-muted/40 border border-border text-xs">
+						<span class="text-[10px] font-bold uppercase text-muted-foreground block mb-0.5">Profile Remarks</span>
+						<span class="text-foreground">{selectedProfile.remarks}</span>
+					</div>
+				{/if}
 				{#if loadingRevisions}
 					<div class="p-8 text-center text-muted-foreground flex flex-col items-center gap-2">
 						<RefreshCw class="h-5 w-5 animate-spin text-primary" />

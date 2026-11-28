@@ -17,6 +17,8 @@
 	import FinancialStatusBadge from '$lib/components/financial/FinancialStatusBadge.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import PaginationBar from '$lib/components/PaginationBar.svelte';
+	import { paginate } from '$lib/utils/pagination';
 	import { Button } from '$lib/components/ui/button';
 	import { previewDocument } from '$lib/utils/preview-document';
 	import { toast } from '$lib/stores/toast';
@@ -81,6 +83,12 @@
 	let supStartDate = $state('');
 	let supEndDate = $state('');
 
+	// Pagination state per tab
+	let expPage = $state(1);
+	let expPageSize = $state(20);
+	let supPage = $state(1);
+	let supPageSize = $state(20);
+
 	let abortController: AbortController | null = null;
 
 	async function loadData() {
@@ -112,8 +120,8 @@
 				.filter(isTreasurySupplierPayment)
 				.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 			suppliers = Array.isArray(supList) ? supList : [];
-			cashAccounts = (Array.isArray(cashList) ? cashList : (cashList as any)?.items || []).filter((a: any) => a.isActive);
-			bankAccounts = (Array.isArray(bankList) ? bankList : (bankList as any)?.items || []).filter((b: any) => b.isActive);
+			cashAccounts = Array.isArray(cashList) ? cashList : (cashList as any)?.items || [];
+			bankAccounts = Array.isArray(bankList) ? bankList : (bankList as any)?.items || [];
 		} catch (err: any) {
 			if (err.name === 'AbortError') return;
 			errorMsg = err.message || 'Failed to load payments history.';
@@ -178,6 +186,8 @@
 		return result;
 	});
 
+	const pagedExpenses = $derived.by(() => paginate(filteredExpenses(), expPage, expPageSize));
+
 	function resetFilters() {
 		statusFilter = 'all';
 		categoryFilter = 'all';
@@ -185,6 +195,7 @@
 		startDate = '';
 		endDate = '';
 		searchVal = '';
+		expPage = 1;
 	}
 
 	function handleBucketCardClick(bucket: string) {
@@ -280,22 +291,36 @@
 		return getSupplierPaymentPurpose(sp) !== null;
 	}
 
+	function resolveChannelInfo(
+		base: string,
+		sourceBankId?: number | null,
+		sourceAccountId?: number | null,
+		sourceBankName?: string | null,
+		sourceAccountName?: string | null
+	): { method: string; accountName: string | null; full: string } {
+		const accountName =
+			sourceBankName ||
+			sourceAccountName ||
+			(sourceBankId ? bankAccounts.find((x) => x.id === sourceBankId)?.bankName : undefined) ||
+			(sourceAccountId ? cashAccounts.find((x) => x.id === sourceAccountId)?.name : undefined) ||
+			null;
+
+		return {
+			method: base,
+			accountName,
+			full: accountName ? `${base} (${accountName})` : base
+		};
+	}
+
 	function getSupplierPaymentChannel(sp: SupplierPaymentResponse): string {
 		const pm = (sp.paymentMethod || '').toLowerCase();
-		let base = pm === 'bank' || pm === 'bank_transfer' ? 'Bank' : pm === 'cash' ? 'Cash' : pm === 'credit' ? 'Credit' : pm === 'wallet' || pm === 'supplier_wallet' ? 'Wallet' : pm;
+		const base = pm === 'bank' || pm === 'bank_transfer' ? 'Bank' : pm === 'cash' ? 'Cash' : pm === 'credit' ? 'Credit' : pm === 'wallet' || pm === 'supplier_wallet' ? 'Wallet' : pm;
+		return resolveChannelInfo(base, sp.sourceBankId, sp.sourceAccountId, sp.sourceBankName, sp.sourceAccountName).full;
+	}
 
-		if (sp.sourceBankName) return `${base} (${sp.sourceBankName})`;
-		if (sp.sourceAccountName) return `${base} (${sp.sourceAccountName})`;
-
-		if (sp.sourceBankId) {
-			const b = bankAccounts.find((x) => x.id === sp.sourceBankId);
-			if (b) return `${base} (${b.bankName})`;
-		}
-		if (sp.sourceAccountId) {
-			const a = cashAccounts.find((x) => x.id === sp.sourceAccountId);
-			if (a) return `${base} (${a.name})`;
-		}
-		return base;
+	function getExpensePaymentChannel(exp: ExpenseResponse): { method: string; accountName: string | null; full: string } {
+		const base = PAYMENT_METHOD_LABELS[exp.paymentMethod] || exp.paymentMethod;
+		return resolveChannelInfo(base, exp.sourceBankId, exp.sourceAccountId);
 	}
 
 	const supplierPaymentStats = $derived.by(() => {
@@ -400,6 +425,8 @@
 		return result;
 	});
 
+	const pagedSupplierPayments = $derived.by(() => paginate(filteredSupplierPayments(), supPage, supPageSize));
+
 	let processingSpId = $state<number | null>(null);
 
 	async function handleApproveSupplierPayment(sp: SupplierPaymentResponse, e?: MouseEvent) {
@@ -446,6 +473,7 @@
 		supSupplierFilter = 'all';
 		supStartDate = '';
 		supEndDate = '';
+		supPage = 1;
 	}
 
 	function handleSupplierPurposeCardClick(purposeKey: string) {
@@ -479,7 +507,7 @@
 				catName,
 				catType,
 				row.description,
-				PAYMENT_METHOD_LABELS[row.paymentMethod] || row.paymentMethod,
+				getExpensePaymentChannel(row).full,
 				row.expenseDate ? formatDateOnly(row.expenseDate) : '',
 				row.amount,
 				EXPENSE_STATUS_LABELS[row.status] || row.status
@@ -932,18 +960,19 @@
 									<th class="p-4 w-40">Category Name</th>
 									<th class="p-4 w-32">Category Bucket</th>
 									<th class="p-4">Description</th>
-									<th class="p-4 w-28">Payment Method</th>
+									<th class="p-4 w-44">Payment Method</th>
 									<th class="p-4 w-28">Date</th>
 									<th class="p-4 w-28 text-right">Amount</th>
 									<th class="p-4 w-24">Status</th>
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-border/60">
-								{#each filteredExpenses() as exp (exp.id)}
+								{#each pagedExpenses.items as exp (exp.id)}
 									{@const headerObj = headers.find((x) => x.id === exp.expenseCategoryId)}
 									{@const categoryBucket = headerObj?.category || 'Expenses'}
 									{@const badge = getBucketBadgeStyle(categoryBucket)}
 									{@const isIncoming = categoryBucket.toLowerCase() === 'income' || categoryBucket.toLowerCase() === 'capital'}
+									{@const expChannel = getExpensePaymentChannel(exp)}
 									<tr
 										class="hover:bg-muted/10 transition-colors cursor-pointer"
 										onclick={() => goto('/payments/' + exp.id)}
@@ -978,8 +1007,18 @@
 										<td class="p-4 text-foreground truncate max-w-[250px]" title={exp.description}>
 											{exp.description}
 										</td>
-										<td class="p-4 capitalize">
-											{PAYMENT_METHOD_LABELS[exp.paymentMethod] || exp.paymentMethod}
+										<td class="p-4" title={expChannel.full}>
+											<div class="font-medium text-foreground capitalize">{expChannel.method}</div>
+											{#if expChannel.accountName}
+												<div class="text-[11px] text-muted-foreground truncate max-w-[165px] flex items-center gap-1 mt-0.5">
+													{#if exp.sourceBankId}
+														<Landmark class="h-3 w-3 text-emerald-600 shrink-0" />
+													{:else if exp.sourceAccountId}
+														<Coins class="h-3 w-3 text-amber-600 shrink-0" />
+													{/if}
+													<span class="truncate">{expChannel.accountName}</span>
+												</div>
+											{/if}
 										</td>
 										<td class="p-4">{exp.expenseDate ? formatDateOnly(exp.expenseDate) : '—'}</td>
 										<td class="p-4 text-right font-bold text-foreground">
@@ -1007,6 +1046,20 @@
 						</table>
 					</div>
 				</div>
+				<PaginationBar
+					page={pagedExpenses.safePage}
+					pageSize={expPageSize}
+					totalItems={pagedExpenses.totalItems}
+					totalPages={pagedExpenses.totalPages}
+					start={pagedExpenses.start}
+					end={pagedExpenses.end}
+					{loading}
+					onPageChange={(next) => (expPage = next)}
+					onPageSizeChange={(nextSize) => {
+						expPageSize = nextSize;
+						expPage = 1;
+					}}
+				/>
 			{/if}
 		{/if}
 	{:else}
@@ -1272,7 +1325,7 @@
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-border/60">
-								{#each filteredSupplierPayments() as sp (sp.id)}
+								{#each pagedSupplierPayments.items as sp (sp.id)}
 									{@const sup = suppliers.find((s) => s.id === sp.supplierId)}
 									{@const purpose = getSupplierPaymentPurpose(sp)}
 									{@const channel = getSupplierPaymentChannel(sp)}
@@ -1387,6 +1440,20 @@
 						</table>
 					</div>
 				</div>
+				<PaginationBar
+					page={pagedSupplierPayments.safePage}
+					pageSize={supPageSize}
+					totalItems={pagedSupplierPayments.totalItems}
+					totalPages={pagedSupplierPayments.totalPages}
+					start={pagedSupplierPayments.start}
+					end={pagedSupplierPayments.end}
+					{loading}
+					onPageChange={(next) => (supPage = next)}
+					onPageSizeChange={(nextSize) => {
+						supPageSize = nextSize;
+						supPage = 1;
+					}}
+				/>
 			{/if}
 		{/if}
 	{/if}

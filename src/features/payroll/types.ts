@@ -1,6 +1,6 @@
 export interface UnifiedStaffUser {
 	portalUserId: number;
-	portalType: 'Account' | 'Sales' | 'Operational';
+	portalType: 'Account' | 'Sales' | 'Operational' | 'Other';
 	name: string;
 	email: string;
 	userType: string;
@@ -8,11 +8,12 @@ export interface UnifiedStaffUser {
 
 export interface SalaryProfile {
 	id: number;
-	portalType: 'Account' | 'Sales' | 'Operational';
+	portalType: 'Account' | 'Sales' | 'Operational' | 'Other';
 	portalUserId: number;
 	employeeName: string;
 	employeeEmail: string;
 	employeeCode: string;
+	designation?: string | null;
 	basicSalary: number;
 	defaultMonthlyIncentive: number;
 	currency: string;
@@ -22,6 +23,7 @@ export interface SalaryProfile {
 	remarks?: string | null;
 	createdAt: string;
 	updatedAt?: string | null;
+	wallet: number;
 }
 
 export interface SalaryRevision {
@@ -38,14 +40,18 @@ export interface SalaryRevision {
 }
 
 export interface CreateSalaryProfilePayload {
-	portalType: 'Account' | 'Sales' | 'Operational';
+	portalType: 'Account' | 'Sales' | 'Operational' | 'Other';
 	portalUserId: number;
-	employeeCode: string;
+	employeeCode?: string;
 	basicSalary: number;
 	defaultMonthlyIncentive: number;
-	currency: string;
+	currency?: string;
 	effectiveFrom: string;
 	remarks?: string;
+	openingBalance?: number | null;
+	employeeName?: string;
+	employeeEmail?: string;
+	designation?: string;
 }
 
 export interface UpdateSalaryProfilePayload {
@@ -83,6 +89,7 @@ export interface SalaryPayment {
 	remarks?: string | null;
 	createdAt: string;
 	updatedAt?: string | null;
+	payoutType?: 'SalaryPayout' | 'Advance' | 'ExtraIncentive';
 }
 
 export interface CreateSalaryPaymentPayload {
@@ -101,9 +108,123 @@ export interface CreateSalaryPaymentPayload {
 	paymentDate: string;
 	status: 'Pending' | 'Paid';
 	remarks?: string;
+	payoutType?: 'SalaryPayout' | 'Advance' | 'ExtraIncentive';
 }
 
 export interface UpdateSalaryPaymentStatusPayload {
 	status: 'Paid' | 'Cancelled';
 	remarks?: string;
+}
+
+export interface StaffWalletSummary {
+	salaryProfileId: number;
+	portalType: 'Account' | 'Sales' | 'Operational' | 'Other';
+	portalUserId: number;
+	employeeName: string;
+	employeeEmail: string;
+	employeeCode: string;
+	designation?: string | null;
+	basicSalary: number;
+	defaultMonthlyIncentive: number;
+	currency: string;
+	wallet: number;
+	walletStatus: 'Owed' | 'Advance' | 'Settled';
+	effectiveFrom: string;
+	status: 'Active' | 'Inactive';
+	lastAccruedMonth?: number | null;
+	lastAccruedYear?: number | null;
+	lastTransactionAt?: string | null;
+}
+
+export interface StaffWalletsDashboard {
+	totalOwedToStaff: number;
+	totalAdvancesPaid: number;
+	netWalletBalance: number;
+	owedStaffCount: number;
+	advanceStaffCount: number;
+	settledStaffCount: number;
+	wallets: StaffWalletSummary[];
+}
+
+export interface StaffWalletTransaction {
+	id: number;
+	salaryProfileId: number;
+	transactionType: string;
+	amount: number;
+	balanceBefore: number;
+	balanceAfter: number;
+	payrollMonth?: number | null;
+	payrollYear?: number | null;
+	salaryPaymentId?: number | null;
+	financialTransactionId?: number | null;
+	description: string;
+	remarks?: string | null;
+	createdBy: number;
+	createdAt: string;
+}
+
+export interface StaffWalletStatement {
+	profile: StaffWalletSummary;
+	transactions: StaffWalletTransaction[];
+}
+
+export interface MonthlyAccrualPreviewItem {
+	salaryProfileId: number;
+	employeeName: string;
+	employeeCode: string;
+	portalType: string;
+	basicSalary: number;
+	defaultMonthlyIncentive: number;
+	currentWallet: number;
+	alreadyAccrued: boolean;
+	effectiveFrom: string;
+}
+
+export interface MonthlyAccrualItemPayload {
+	salaryProfileId: number;
+	extraIncentive: number;
+	deduction: number;
+	remarks?: string | null;
+}
+
+export interface RunMonthlyAccrualPayload {
+	payrollMonth: number;
+	payrollYear: number;
+	items?: MonthlyAccrualItemPayload[];
+	transactionDate?: string | null;
+}
+
+export interface RunMonthlyAccrualResponse {
+	payrollMonth: number;
+	payrollYear: number;
+	accruedCount: number;
+	skippedCount: number;
+	totalAccruedAmount: number;
+	createdTransactions: StaffWalletTransaction[];
+}
+
+export interface WalletAdjustmentPayload {
+	adjustmentType: 'OpeningBalance' | 'ExtraIncentive' | 'Deduction' | 'Adjustment';
+	amount: number;
+	description: string;
+	payrollMonth?: number | null;
+	payrollYear?: number | null;
+	remarks?: string | null;
+	transactionDate?: string | null;
+}
+
+export interface PayrollSchedule {
+	autoAccrualEnabled: boolean;
+	useLastDayOfMonth: boolean;
+	accrualDayOfMonth: number;
+	accrualHourAst: number;
+	nextScheduledRunAst: string;
+	updatedAt: string;
+}
+
+export interface UpdatePayrollSchedulePayload {
+	autoAccrualEnabled: boolean;
+	useLastDayOfMonth: boolean;
+	accrualDayOfMonth: number;
+	accrualHourAst: number;
 }

@@ -143,8 +143,15 @@
 		transactionReference: '',
 		paymentDate: todayStr,
 		status: 'Pending',
-		remarks: ''
+		remarks: '',
+		payoutType: 'SalaryPayout'
 	});
+	let salaryAmount = $state<number>(0);
+	let isDirectExtraIncentive = $state(false);
+
+	const selectedSalaryProfile = $derived.by(
+		() => (salaryProfiles || []).find((p) => p && p.id === selectedSalaryProfileId) || null
+	);
 
 	const months = [
 		'January', 'February', 'March', 'April', 'May', 'June',
@@ -256,14 +263,7 @@
 		bankAccounts.find((b) => String(b.id) === String(headSourceBankId)) || null
 	);
 
-	const calculatedSalaryNet = $derived.by(() => {
-		const basic = Number(salaryForm.basicSalary) || 0;
-		const inc = Number(salaryForm.incentive) || 0;
-		const bonus = Number(salaryForm.bonus) || 0;
-		const allow = Number(salaryForm.allowance) || 0;
-		const ded = Number(salaryForm.deduction) || 0;
-		return Math.max(0, basic + inc + bonus + allow - ded);
-	});
+	const calculatedSalaryNet = $derived.by(() => Math.max(0, Number(salaryAmount) || 0));
 
 	async function loadDropdowns() {
 		try {
@@ -456,13 +456,25 @@
 		}
 	}
 
-	function onSalaryProfileSelected(profId: number) {
+	function onSalaryProfileSelected(profId: number, explicitAmount?: number, explicitPayoutType?: 'SalaryPayout' | 'Advance' | 'ExtraIncentive') {
 		selectedSalaryProfileId = profId;
 		salaryForm.salaryProfileId = profId;
+		if (explicitPayoutType === 'ExtraIncentive') {
+			isDirectExtraIncentive = true;
+		} else if (explicitPayoutType) {
+			isDirectExtraIncentive = false;
+		}
 		const prof = (salaryProfiles || []).find((p) => p && p.id === profId);
 		if (prof) {
-			salaryForm.basicSalary = prof.basicSalary || 0;
-			salaryForm.incentive = prof.defaultMonthlyIncentive || 0;
+			if (explicitAmount !== undefined && !isNaN(explicitAmount) && explicitAmount > 0) {
+				salaryAmount = Number(explicitAmount.toFixed(3));
+			} else if (isDirectExtraIncentive) {
+				salaryAmount = prof.defaultMonthlyIncentive || 0;
+			} else if (prof.wallet < 0) {
+				salaryAmount = Number(Math.abs(prof.wallet).toFixed(3));
+			} else {
+				salaryAmount = prof.basicSalary || 0;
+			}
 		}
 	}
 
@@ -524,6 +536,10 @@
 				addToast('Please select an employee profile.', 'error');
 				return;
 			}
+			if (calculatedSalaryNet <= 0) {
+				addToast('Payout amount must be greater than zero.', 'error');
+				return;
+			}
 			if (salaryForm.paymentMethod === 'Cash Account' && !salaryForm.cashAccountId) {
 				addToast('Please select a Cash Account.', 'error');
 				return;
@@ -537,8 +553,20 @@
 			try {
 				const isMaster = hasRole('master_accountant');
 				const targetStatus = isMaster ? 'Paid' : 'Pending';
+				const currentWallet = selectedSalaryProfile?.wallet ?? 0;
+				const inferredPayoutType: 'SalaryPayout' | 'Advance' | 'ExtraIncentive' = isDirectExtraIncentive
+					? 'ExtraIncentive'
+					: currentWallet >= 0
+						? 'Advance'
+						: 'SalaryPayout';
 				const payload: CreateSalaryPaymentPayload = {
 					...salaryForm,
+					basicSalary: isDirectExtraIncentive ? 0 : calculatedSalaryNet,
+					incentive: isDirectExtraIncentive ? calculatedSalaryNet : 0,
+					bonus: 0,
+					allowance: 0,
+					deduction: 0,
+					payoutType: inferredPayoutType,
 					status: targetStatus,
 					paymentDate: salaryForm.paymentDate || getBahrainDateString(),
 					cashAccountId: salaryForm.paymentMethod === 'Cash Account' ? salaryForm.cashAccountId : null,
@@ -682,11 +710,19 @@
 			updateHeadDescription();
 		} else if (queryTab === 'salary' || queryProfileId) {
 			activeTab = 'salary';
+			const queryPayoutType = $page.url.searchParams.get('payoutType') as 'SalaryPayout' | 'Advance' | 'ExtraIncentive' | null;
+			const queryAmount = parseFloat($page.url.searchParams.get('amount') || '');
 			if (queryProfileId) {
 				const profId = parseInt(queryProfileId, 10);
 				if (!isNaN(profId)) {
-					onSalaryProfileSelected(profId);
+					onSalaryProfileSelected(
+						profId,
+						!isNaN(queryAmount) ? queryAmount : undefined,
+						queryPayoutType || undefined
+					);
 				}
+			} else if (queryPayoutType) {
+				isDirectExtraIncentive = queryPayoutType === 'ExtraIncentive';
 			}
 		}
 
@@ -1230,14 +1266,61 @@
 						<option value={0}>-- Select Employee --</option>
 						{#each salaryProfiles as profile}
 							<option value={profile.id}>
-								{profile.employeeName} ({profile.employeeCode}) - Base: {profile.basicSalary?.toFixed(3)} BHD
+								{profile.employeeName} ({profile.employeeCode}) - Wallet: {profile.wallet > 0 ? '+' : profile.wallet < 0 ? '-' : ''}{Math.abs(profile.wallet || 0).toFixed(3)} BHD
 							</option>
 						{/each}
 					</select>
 				</div>
 
-				<!-- Payroll Month, Year & Payment Date -->
+				{#if selectedSalaryProfile}
+					{@const currentW = selectedSalaryProfile.wallet || 0}
+					{@const projectedW = isDirectExtraIncentive ? currentW : currentW + calculatedSalaryNet}
+					<div class="p-3 rounded-xl border border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+						<div class="flex items-center gap-4">
+							<div>
+								<span class="text-[10px] uppercase font-bold text-muted-foreground block">Current Wallet</span>
+								<span class="font-mono font-bold {currentW < 0 ? 'text-destructive' : currentW > 0 ? 'text-emerald-600' : 'text-foreground'}">
+									{currentW > 0 ? '+' : currentW < 0 ? '-' : ''}{Math.abs(currentW).toFixed(3)} BHD
+									({currentW < 0 ? 'Owed' : currentW > 0 ? 'Advance' : 'Settled'})
+								</span>
+							</div>
+							<div>
+								<span class="text-[10px] uppercase font-bold text-muted-foreground block">Projected After Payout</span>
+								<span class="font-mono font-bold {projectedW < 0 ? 'text-destructive' : projectedW > 0 ? 'text-emerald-600' : 'text-foreground'}">
+									{projectedW > 0 ? '+' : projectedW < 0 ? '-' : ''}{Math.abs(projectedW).toFixed(3)} BHD
+									({projectedW < 0 ? 'Owed' : projectedW > 0 ? 'Advance' : 'Settled'})
+								</span>
+							</div>
+						</div>
+						{#if currentW < 0 && !isDirectExtraIncentive}
+							<button
+								type="button"
+								onclick={() => {
+									salaryAmount = Number(Math.abs(currentW).toFixed(3));
+								}}
+								class="h-7 px-2.5 rounded-lg bg-primary/10 text-primary font-bold text-[11px] hover:bg-primary/20 cursor-pointer"
+							>
+								Pay Full Owed ({Math.abs(currentW).toFixed(3)})
+							</button>
+						{/if}
+					</div>
+				{/if}
+
+				<!-- Payout Amount & Period -->
 				<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+					<div class="space-y-1.5">
+						<label for="salaryAmountInput" class="font-semibold text-foreground">Amount (BHD) <span class="text-red-500">*</span></label>
+						<input
+							id="salaryAmountInput"
+							type="number"
+							step="0.001"
+							min="0.001"
+							required
+							placeholder="0.000"
+							class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-amber-500/20 text-foreground"
+							bind:value={salaryAmount}
+						/>
+					</div>
 					<div class="space-y-1.5">
 						<label for="payrollMonth" class="font-semibold text-foreground">Payroll Month</label>
 						<select
@@ -1259,80 +1342,12 @@
 							bind:value={salaryForm.payrollYear}
 						/>
 					</div>
-					<div class="space-y-1.5">
-						<label for="salaryPaymentDate" class="font-semibold text-foreground flex items-center justify-between">
-							<span>Payment Date</span>
-							<span class="text-[10px] text-muted-foreground font-normal">(Today)</span>
-						</label>
-						<input
-							id="salaryPaymentDate"
-							type="date"
-							disabled
-							class="h-10 w-full bg-muted/40 border border-border rounded-xl px-3 text-xs text-muted-foreground cursor-not-allowed disabled:opacity-75 focus:outline-none"
-							value={salaryForm.paymentDate}
-						/>
-					</div>
 				</div>
 
-				<!-- Financial Breakdown Fields -->
-				<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 bg-muted/40 rounded-xl border border-border/60">
-					<div class="space-y-1">
-						<label for="basicSalary" class="text-[11px] font-semibold text-muted-foreground">Basic Salary</label>
-						<input
-							id="basicSalary"
-							type="number"
-							step="0.001"
-							class="h-8 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground font-mono"
-							bind:value={salaryForm.basicSalary}
-						/>
-					</div>
-					<div class="space-y-1">
-						<label for="incentive" class="text-[11px] font-semibold text-muted-foreground">Incentive</label>
-						<input
-							id="incentive"
-							type="number"
-							step="0.001"
-							class="h-8 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground font-mono"
-							bind:value={salaryForm.incentive}
-						/>
-					</div>
-					<div class="space-y-1">
-						<label for="bonus" class="text-[11px] font-semibold text-muted-foreground">Bonus</label>
-						<input
-							id="bonus"
-							type="number"
-							step="0.001"
-							class="h-8 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground font-mono"
-							bind:value={salaryForm.bonus}
-						/>
-					</div>
-					<div class="space-y-1">
-						<label for="allowance" class="text-[11px] font-semibold text-muted-foreground">Allowance</label>
-						<input
-							id="allowance"
-							type="number"
-							step="0.001"
-							class="h-8 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground font-mono"
-							bind:value={salaryForm.allowance}
-						/>
-					</div>
-					<div class="space-y-1">
-						<label for="deduction" class="text-[11px] font-semibold text-muted-foreground">Deductions</label>
-						<input
-							id="deduction"
-							type="number"
-							step="0.001"
-							class="h-8 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-rose-600 font-mono"
-							bind:value={salaryForm.deduction}
-						/>
-					</div>
-					<div class="space-y-1 bg-amber-500/10 p-1.5 rounded-lg border border-amber-500/20 flex flex-col justify-center">
-						<span class="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400">Net Payable</span>
-						<span class="text-xs font-bold font-mono text-foreground">
-							{calculatedSalaryNet.toFixed(3)} BHD
-						</span>
-					</div>
-				</div>
+				<label class="flex items-center gap-2 p-2.5 rounded-xl border border-border/70 bg-muted/20 cursor-pointer text-[11px] text-muted-foreground">
+					<input type="checkbox" bind:checked={isDirectExtraIncentive} class="h-3.5 w-3.5 rounded border-border accent-amber-600" />
+					<span>Pay as <strong class="text-foreground">Direct Extra Incentive</strong> (adds and pays out immediately without changing wallet balance)</span>
+				</label>
 
 				<!-- Payment Account / Method for Salary -->
 				<div class="space-y-3">
