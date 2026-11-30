@@ -414,7 +414,7 @@ import { getSuppliers } from '$features/suppliers/api';
 													<span class="font-bold text-foreground">Payment ID: #{sp.id}</span>
 													<span class="text-[9px] uppercase font-bold px-1.5 py-0.2 bg-muted text-muted-foreground rounded">{sp.paymentMethod}</span>
 												</div>
-												<p class="text-muted-foreground">Supplier: <strong class="text-foreground">{getSupplierLabel(sp.supplierId)}</strong></p>
+												<p class="text-muted-foreground">Supplier: <strong class="text-foreground">{sp.isWalkIn || (!sp.supplierId && sp.supplierName) ? `${sp.supplierName || 'Walk-in Supplier'} (Walk-in)` : getSupplierLabel(sp.supplierId ?? 0)}</strong></p>
 												<p class="text-muted-foreground">Ref No: <span class="font-mono text-foreground">{sp.referenceNumber || '—'}</span></p>
 											</div>
 											<div class="text-right flex flex-col justify-between items-end">

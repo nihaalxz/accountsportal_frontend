@@ -645,11 +645,21 @@
 	function handleApproveSupplierPayment(sp: any) {
 		payIdempotency.regenerate();
 		approvingPendingPayment = sp;
-		const rawSupplierId = sp.supplierId ? Number(sp.supplierId) : (sd?.supplierId ? Number(sd.supplierId) : 0);
-		paySupplierId = rawSupplierId || (filteredSuppliersList[0]?.id ? Number(filteredSuppliersList[0].id) : 0);
+		if (sp.isWalkIn) {
+			payIsWalkIn = true;
+			payWalkInName = sp.supplierName || '';
+			paySupplierId = 0;
+			payMethod = cashAccounts.length > 0 ? 'cash' : 'bank_transfer';
+			onPayMethodChange();
+		} else {
+			payIsWalkIn = false;
+			payWalkInName = '';
+			const rawSupplierId = sp.supplierId ? Number(sp.supplierId) : (sd?.supplierId ? Number(sd.supplierId) : 0);
+			paySupplierId = rawSupplierId || (filteredSuppliersList[0]?.id ? Number(filteredSuppliersList[0].id) : 0);
+			payMethod = 'supplier_wallet';
+			paySourceId = '';
+		}
 		payAmount = Number(sp.amount) || 0;
-		payMethod = 'supplier_wallet';
-		paySourceId = '';
 
 		payRefNum = sp.referenceNumber || sp.transaction_no || '';
 		payDesc = sp.description || `Supplier Payment for ${serviceLabel(serviceType)} ${sd?.documentNumber || `#${bookingId}`}`;
@@ -730,12 +740,29 @@
 	}
 
 	// Form states
+	let payIsWalkIn = $state(false);
+	let payWalkInName = $state('');
 	let paySupplierId = $state(0);
 	let payAmount = $state(0);
 	let payMethod = $state('supplier_wallet');
 	let paySourceId = $state('');
 	let payRefNum = $state('');
 	let payDesc = $state('');
+
+	function switchPaySupplierMode(walkIn: boolean) {
+		payIsWalkIn = walkIn;
+		if (walkIn) {
+			payMethod = cashAccounts.length > 0 ? 'cash' : 'bank_transfer';
+			onPayMethodChange();
+		} else {
+			payMethod = 'supplier_wallet';
+			paySourceId = '';
+			if (!paySupplierId) {
+				const matchedSupplier = filteredSuppliersList.find((s) => s.id === sd?.supplierId);
+				paySupplierId = matchedSupplier ? sd?.supplierId : (filteredSuppliersList[0]?.id || 0);
+			}
+		}
+	}
 
 	let prSupplierId = $state(0);
 	let prAmount = $state(0);
@@ -818,12 +845,16 @@
 		}
 	}
 
-	function getSupplierLabel(supplierId: number): string {
+	function getSupplierLabel(supplierId: number | null | undefined, item?: any): string {
+		if (item?.isWalkIn || (!supplierId && item?.supplierName)) {
+			return `${item?.supplierName || 'Walk-in Supplier'} (Walk-in)`;
+		}
+		if (!supplierId) return 'Walk-in Supplier';
 		const sup = suppliersList.find((s) => Number(s.id) === Number(supplierId));
 		if (sup) {
 			return `${sup.name} (${sup.code})`;
 		}
-		return `Supplier #${supplierId}`;
+		return item?.supplierName || `Supplier #${supplierId}`;
 	}
 
 	function getRecipientLabel(type: string | undefined, id: number | string | undefined, item?: any): string {
@@ -989,7 +1020,15 @@
 	async function submitPaymentForm(e: Event) {
 		e.preventDefault();
 		if (actionLoading) return;
-		if (!paySupplierId || payAmount == null || isNaN(payAmount) || payAmount < 0) return;
+		if (payAmount == null || isNaN(payAmount) || payAmount < 0) return;
+		if (payIsWalkIn) {
+			if (!payWalkInName.trim()) {
+				toast.error('Please enter the temporary/walk-in supplier name.');
+				return;
+			}
+		} else if (!paySupplierId) {
+			return;
+		}
 		actionLoading = true;
 		try {
 			let cleanSource = (payMethod === 'credit' || payMethod === 'supplier_wallet') ? null : paySourceId;
@@ -999,9 +1038,15 @@
 				cleanSource = banks[0] ? `bank_${banks[0].id}` : null;
 			}
 
+			if (payIsWalkIn && !cleanSource) {
+				toast.error(`Please select a Source ${payMethod === 'cash' ? 'Cash' : 'Bank'} Account.`);
+				actionLoading = false;
+				return;
+			}
+
 			if (approvingPendingPayment) {
 				await updateSupplierPayment(approvingPendingPayment.id, {
-					supplierId: paySupplierId,
+					supplierId: payIsWalkIn ? null : paySupplierId,
 					amount: payAmount,
 					paymentMethod: payMethod,
 					sourceAccountId: cleanSource,
@@ -1012,7 +1057,8 @@
 				toast.success('Supplier payment approved and posted successfully.');
 			} else {
 				await createSupplierPayment({
-					supplierId: paySupplierId,
+					supplierId: payIsWalkIn ? null : paySupplierId,
+					isWalkIn: payIsWalkIn,
 					amount: payAmount,
 					paymentMethod: payMethod,
 					sourceAccountId: cleanSource,
@@ -1020,7 +1066,9 @@
 					externalReference: bookingId,
 					serviceType: serviceType,
 					description: payDesc || null,
-					supplierName: suppliersList.find((s) => s.id === paySupplierId)?.name ?? 'Supplier'
+					supplierName: payIsWalkIn
+						? payWalkInName.trim()
+						: (suppliersList.find((s) => s.id === paySupplierId)?.name ?? 'Supplier')
 				}, payIdempotency.key);
 				payIdempotency.retire();
 				toast.success('Supplier Payment recorded and approved successfully.');
@@ -1113,6 +1161,8 @@
 	function openPaymentForm() {
 		payIdempotency.regenerate();
 		approvingPendingPayment = null;
+		payIsWalkIn = false;
+		payWalkInName = '';
 		const matchedSupplier = filteredSuppliersList.find((s) => s.id === sd?.supplierId);
 		paySupplierId = matchedSupplier ? sd?.supplierId : (filteredSuppliersList[0]?.id || 0);
 		payAmount = Math.max(0, (sd?.expectedSupplierCost ?? 0) - totalPaid);
@@ -1377,7 +1427,7 @@
 									<span class="text-xs text-muted-foreground font-mono">Ref: {sp.referenceNumber || 'N/A'}</span>
 								</div>
 								<p class="text-xs text-muted-foreground">{formatSpDesc(sp.description)}</p>
-								<p class="text-[11px] text-muted-foreground">Supplier: {getSupplierLabel(sp.supplierId)} • Requested: <DateDisplay value={sp.requestedAt} /></p>
+								<p class="text-[11px] text-muted-foreground">Supplier: {getSupplierLabel(sp.supplierId, sp)} • Requested: <DateDisplay value={sp.requestedAt} /></p>
 							</div>
 							<div class="flex items-center gap-2">
 								{#if isDealClosed}
@@ -1998,7 +2048,16 @@
 							<tbody class="divide-y divide-border/60">
 								{#each detail.supplierPayments as sp}
 									<tr class="hover:bg-muted/10 transition-colors">
-										<td class="p-3 font-semibold text-foreground">{getSupplierLabel(sp.supplierId)}</td>
+										<td class="p-3 font-semibold text-foreground">
+											{#if sp.isWalkIn || (!sp.supplierId && sp.supplierName)}
+												<div class="flex items-center gap-1.5 flex-wrap">
+													<span>{sp.supplierName || 'Walk-in Supplier'}</span>
+													<span class="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-amber-500/10 text-amber-700 border border-amber-500/20">Walk-in</span>
+												</div>
+											{:else}
+												{getSupplierLabel(sp.supplierId, sp)}
+											{/if}
+										</td>
 										<td class="p-3 font-mono font-bold text-rose-600"><MoneyDisplay amount={sp.amount} /></td>
 										<td class="p-3 capitalize">{formatPaymentMethodLabel(sp)}</td>
 										<td class="p-3">
@@ -2227,34 +2286,67 @@
 			
 			<form onsubmit={submitPaymentForm} class="space-y-4 text-xs">
 				<div class="grid grid-cols-2 gap-4">
-					<div class="space-y-1.5 col-span-2">
-						<label for="pay-supplier" class="block font-semibold text-foreground">Select Supplier <span class="text-red-500">*</span></label>
-						<SearchableSelect
-							id="pay-supplier"
-							options={filteredSuppliersList.map((s) => ({
-								id: s.id,
-								name: `${s.name} (${s.code})`,
-								subtext: s.wallet !== undefined ? `Wallet Bal: ${s.wallet.toFixed(3)} BHD` : undefined
-							}))}
-							bind:value={paySupplierId}
-							placeholder="-- Select Supplier --"
-							searchPlaceholder="Search supplier name or code..."
-							required
-						/>
-					</div>
+					{#if !approvingPendingPayment}
+						<div class="col-span-2 flex p-1 bg-muted/60 border border-border/60 rounded-xl gap-1">
+							<button
+								type="button"
+								onclick={() => switchPaySupplierMode(false)}
+								class="flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer {!payIsWalkIn ? 'bg-card text-foreground shadow-xs border border-border' : 'text-muted-foreground hover:text-foreground'}"
+							>
+								Registered Supplier
+							</button>
+							<button
+								type="button"
+								onclick={() => switchPaySupplierMode(true)}
+								class="flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer {payIsWalkIn ? 'bg-card text-foreground shadow-xs border border-border' : 'text-muted-foreground hover:text-foreground'}"
+							>
+								Walk-In / Temporary
+							</button>
+						</div>
+					{/if}
 
-					{#if selectedPaySupplier}
-						<div class="col-span-2 p-3 bg-muted/30 border border-border/80 rounded-xl text-xs flex items-center justify-between">
-							<div class="space-y-0.5">
-								<span class="text-[10px] text-muted-foreground uppercase font-semibold block">Current Supplier Wallet Balance</span>
-								<span class="text-sm font-bold font-mono {selectedPaySupplier.wallet > 0 ? 'text-emerald-600' : selectedPaySupplier.wallet < 0 ? 'text-rose-600' : 'text-foreground'}">
-									{selectedPaySupplier.wallet > 0 ? '+' : ''}<MoneyDisplay amount={selectedPaySupplier.wallet ?? 0} />
+					{#if payIsWalkIn}
+						<div class="space-y-1.5 col-span-2">
+							<label for="pay-walkin-name" class="block font-semibold text-foreground">Temporary / Walk-In Supplier Name <span class="text-red-500">*</span></label>
+							<Input
+								id="pay-walkin-name"
+								type="text"
+								bind:value={payWalkInName}
+								placeholder="e.g. Local Transport / Walk-in Agency"
+								required
+							/>
+							<p class="text-[10px] text-muted-foreground">Paid directly from Cash or Bank without creating a permanent supplier wallet.</p>
+						</div>
+					{:else}
+						<div class="space-y-1.5 col-span-2">
+							<label for="pay-supplier" class="block font-semibold text-foreground">Select Supplier <span class="text-red-500">*</span></label>
+							<SearchableSelect
+								id="pay-supplier"
+								options={filteredSuppliersList.map((s) => ({
+									id: s.id,
+									name: `${s.name} (${s.code})`,
+									subtext: s.wallet !== undefined ? `Wallet Bal: ${s.wallet.toFixed(3)} BHD` : undefined
+								}))}
+								bind:value={paySupplierId}
+								placeholder="-- Select Supplier --"
+								searchPlaceholder="Search supplier name or code..."
+								required
+							/>
+						</div>
+
+						{#if selectedPaySupplier}
+							<div class="col-span-2 p-3 bg-muted/30 border border-border/80 rounded-xl text-xs flex items-center justify-between">
+								<div class="space-y-0.5">
+									<span class="text-[10px] text-muted-foreground uppercase font-semibold block">Current Supplier Wallet Balance</span>
+									<span class="text-sm font-bold font-mono {selectedPaySupplier.wallet > 0 ? 'text-emerald-600' : selectedPaySupplier.wallet < 0 ? 'text-rose-600' : 'text-foreground'}">
+										{selectedPaySupplier.wallet > 0 ? '+' : ''}<MoneyDisplay amount={selectedPaySupplier.wallet ?? 0} />
+									</span>
+								</div>
+								<span class="px-2 py-0.5 text-[10px] font-bold rounded-md {selectedPaySupplier.wallet > 0 ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' : selectedPaySupplier.wallet < 0 ? 'bg-rose-500/10 text-rose-600 border border-rose-500/20' : 'bg-muted text-muted-foreground'}">
+									{selectedPaySupplier.wallet > 0 ? 'Surplus (+)' : selectedPaySupplier.wallet < 0 ? 'Debt (-)' : 'Settled'}
 								</span>
 							</div>
-							<span class="px-2 py-0.5 text-[10px] font-bold rounded-md {selectedPaySupplier.wallet > 0 ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' : selectedPaySupplier.wallet < 0 ? 'bg-rose-500/10 text-rose-600 border border-rose-500/20' : 'bg-muted text-muted-foreground'}">
-								{selectedPaySupplier.wallet > 0 ? 'Surplus (+)' : selectedPaySupplier.wallet < 0 ? 'Debt (-)' : 'Settled'}
-							</span>
-						</div>
+						{/if}
 					{/if}
 
 					<div class="space-y-1.5">
@@ -2264,9 +2356,21 @@
 
 					<div class="space-y-1.5">
 						<label for="pay-method" class="block font-semibold text-foreground">Payment Method <span class="text-red-500">*</span></label>
-						<select id="pay-method" bind:value={payMethod} class="h-9.5 w-full bg-muted/60 border border-border rounded-xl px-2.5 text-foreground cursor-not-allowed opacity-80" disabled>
-							<option value="supplier_wallet">Credit</option>
-						</select>
+						{#if payIsWalkIn}
+							<select
+								id="pay-method"
+								bind:value={payMethod}
+								onchange={onPayMethodChange}
+								class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-foreground"
+							>
+								<option value="cash">Cash Account</option>
+								<option value="bank_transfer">Bank Account</option>
+							</select>
+						{:else}
+							<select id="pay-method" bind:value={payMethod} class="h-9.5 w-full bg-muted/60 border border-border rounded-xl px-2.5 text-foreground cursor-not-allowed opacity-80" disabled>
+								<option value="supplier_wallet">Credit</option>
+							</select>
+						{/if}
 					</div>
 
 					{#if payMethod !== 'credit' && payMethod !== 'supplier_wallet'}
@@ -2285,7 +2389,7 @@
 						</div>
 					{/if}
 
-					{#if (payMethod === 'supplier_wallet' || payMethod === 'credit') && selectedPaySupplier && payAmount != null && !isNaN(payAmount) && (selectedPaySupplier.wallet ?? 0) - payAmount < 0}
+					{#if !payIsWalkIn && (payMethod === 'supplier_wallet' || payMethod === 'credit') && selectedPaySupplier && payAmount != null && !isNaN(payAmount) && (selectedPaySupplier.wallet ?? 0) - payAmount < 0}
 						<div class="col-span-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-400 font-medium text-[11px] flex items-center gap-1.5">
 							<AlertCircle class="h-4 w-4 shrink-0 text-amber-500" />
 							<span>This will put the supplier balance into credit ({((selectedPaySupplier.wallet ?? 0) - payAmount).toFixed(3)} BHD).</span>
@@ -2305,7 +2409,7 @@
 
 				<div class="flex justify-end gap-2.5 pt-4 border-t border-border/50">
 					<Button type="button" variant="outline" onclick={() => { showPaymentModal = false; approvingPendingPayment = null; }} class="rounded-xl">Cancel</Button>
-					<Button type="submit" disabled={actionLoading || !paySupplierId || payAmount == null || isNaN(payAmount) || payAmount < 0 || (payMethod !== 'credit' && payMethod !== 'supplier_wallet' && !paySourceId)} class="rounded-xl bg-primary text-white font-semibold">
+					<Button type="submit" disabled={actionLoading || (payIsWalkIn ? !payWalkInName.trim() : !paySupplierId) || payAmount == null || isNaN(payAmount) || payAmount < 0 || (payMethod !== 'credit' && payMethod !== 'supplier_wallet' && !paySourceId)} class="rounded-xl bg-primary text-white font-semibold">
 						{#if actionLoading}<RefreshCw class="h-3 w-3 mr-1.5 animate-spin" />{/if}
 						{approvingPendingPayment ? 'Approve & Post Payment' : 'Post Payment'}
 					</Button>

@@ -28,7 +28,9 @@ export interface UpdateSupplierRequest {
 
 export interface SupplierPaymentResponse {
 	id: number;
-	supplierId: number;
+	supplierId: number | null;
+	isWalkIn?: boolean;
+	supplierName?: string | null;
 	amount: number;
 	currency: string;
 	paymentMethod: 'cash' | 'bank' | 'credit' | 'wallet' | 'supplier_wallet' | string;
@@ -51,7 +53,8 @@ export interface SupplierPaymentResponse {
 }
 
 export interface CreateSupplierPaymentRequest {
-	supplierId: number;
+	supplierId: number | null;
+	isWalkIn?: boolean;
 	amount: number;
 	paymentMethod: string; // 'Cash', 'Bank', or 'Credit'
 	sourceAccountId: string | null;

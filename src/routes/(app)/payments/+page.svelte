@@ -1326,12 +1326,13 @@
 							</thead>
 							<tbody class="divide-y divide-border/60">
 								{#each pagedSupplierPayments.items as sp (sp.id)}
-									{@const sup = suppliers.find((s) => s.id === sp.supplierId)}
+									{@const sup = sp.supplierId ? suppliers.find((s) => s.id === sp.supplierId) : null}
+									{@const supDisplayName = sp.isWalkIn || (!sp.supplierId && sp.supplierName) ? `${sp.supplierName || 'Walk-in Supplier'} (Walk-in)` : (sup?.name || sp.supplierName || `Supplier #${sp.supplierId}`)}
 									{@const purpose = getSupplierPaymentPurpose(sp)}
 									{@const channel = getSupplierPaymentChannel(sp)}
 									<tr
-										class="hover:bg-muted/10 transition-colors group cursor-pointer"
-										onclick={() => goto(`/suppliers/${sp.supplierId}`)}
+										class="hover:bg-muted/10 transition-colors group {sp.supplierId ? 'cursor-pointer' : ''}"
+										onclick={() => { if (sp.supplierId) goto(`/suppliers/${sp.supplierId}`); }}
 									>
 										<!-- Payment ID / Doc No -->
 										<td class="p-4 font-mono font-bold text-foreground">
@@ -1341,8 +1342,8 @@
 										<!-- Supplier Name & Code -->
 										<td class="p-4">
 											<div class="flex flex-col">
-												<span class="font-bold text-foreground truncate max-w-[170px]" title={sup?.name || `Supplier #${sp.supplierId}`}>
-													{sup?.name || `Supplier #${sp.supplierId}`}
+												<span class="font-bold text-foreground truncate max-w-[170px]" title={supDisplayName}>
+													{supDisplayName}
 												</span>
 												{#if sup?.code}
 													<span class="text-[10px] font-mono font-medium text-muted-foreground">
@@ -1421,17 +1422,19 @@
 														<X class="h-3.5 w-3.5" />
 													</button>
 												{/if}
-												<button
-													type="button"
-													class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer inline-flex items-center justify-center"
-													title="View Supplier Statement"
-													onclick={(e) => {
-														e.stopPropagation();
-														goto(`/suppliers/${sp.supplierId}`);
-													}}
-												>
-													<ExternalLink class="h-3.5 w-3.5" />
-												</button>
+												{#if sp.supplierId}
+													<button
+														type="button"
+														class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+														title="View Supplier Statement"
+														onclick={(e) => {
+															e.stopPropagation();
+															goto(`/suppliers/${sp.supplierId}`);
+														}}
+													>
+														<ExternalLink class="h-3.5 w-3.5" />
+													</button>
+												{/if}
 											</div>
 										</td>
 									</tr>

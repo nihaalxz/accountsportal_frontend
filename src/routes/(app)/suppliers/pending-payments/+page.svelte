@@ -112,9 +112,13 @@
 		endDate = '';
 	}
 
-	function getSupplierName(id: number): string {
+	function getSupplierName(id: number | null | undefined, item?: any): string {
+		if (item?.isWalkIn || (!id && item?.supplierName)) {
+			return `${item?.supplierName || 'Walk-in Supplier'} (Walk-in)`;
+		}
+		if (!id) return item?.supplierName || 'Walk-in Supplier';
 		const s = suppliersList.find((sup: any) => Number(sup.id) === Number(id));
-		return s ? (s.name || s.supplierName || `Supplier #${id}`) : `Supplier #${id}`;
+		return s ? (s.name || s.supplierName || `Supplier #${id}`) : (item?.supplierName || `Supplier #${id}`);
 	}
 
 	function getServiceLabel(type: string | null | undefined): string {
@@ -272,7 +276,7 @@
 			// Search query
 			if (searchQuery.trim()) {
 				const q = searchQuery.toLowerCase().trim();
-				const supName = getSupplierName(p.supplierId).toLowerCase();
+				const supName = getSupplierName(p.supplierId, p).toLowerCase();
 				const appDocNo = getApplicationDocNo(p).toLowerCase();
 				const refNo = (p.referenceNumber || '').toLowerCase();
 				const extRef = (p.externalReference || '').toLowerCase();
@@ -686,7 +690,7 @@
 									<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-muted/20 p-3 rounded-xl text-xs">
 										<div>
 											<span class="text-muted-foreground block text-[10px] uppercase font-bold">Supplier</span>
-											<span class="font-bold text-foreground">{getSupplierName(p.supplierId)}</span>
+											<span class="font-bold text-foreground">{getSupplierName(p.supplierId, p)}</span>
 										</div>
 										<div>
 											<span class="text-muted-foreground block text-[10px] uppercase font-bold">Payout Amount</span>
@@ -764,7 +768,7 @@
 					<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
 						<div class="space-y-0.5">
 							<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier</span>
-							<span class="font-bold text-foreground text-sm">{getSupplierName(p.supplierId)}</span>
+							<span class="font-bold text-foreground text-sm">{getSupplierName(p.supplierId, p)}</span>
 						</div>
 						<div class="space-y-0.5">
 							<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payout Amount</span>

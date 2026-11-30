@@ -140,7 +140,9 @@
 
 	interface PendingSupplierSettlementItem {
 		id: number;
-		supplierId: number;
+		supplierId: number | null;
+		isWalkIn?: boolean;
+		supplierName?: string | null;
 		amount: number;
 		currency: string;
 		paymentMethod: string;
@@ -310,10 +312,14 @@
 		return `${type || 'Recipient'} #${id}`;
 	}
 
-	function getSupplierLabel(id: number): string {
+	function getSupplierLabel(id: number | null | undefined, item?: any): string {
+		if (item?.isWalkIn || (!id && item?.supplierName)) {
+			return `${item?.supplierName || 'Walk-in Supplier'} (Walk-in)`;
+		}
+		if (!id) return item?.supplierName || 'Walk-in Supplier';
 		const s = suppliersList.find((sup: any) => Number(sup.id) === Number(id));
 		if (s) return `${s.name} (${s.code})`;
-		return `Supplier #${id}`;
+		return item?.supplierName || `Supplier #${id}`;
 	}
 
 	function getCategoryLabel(categoryId: number): string {
@@ -638,7 +644,7 @@
 			const dt = s.requestedAt || s.createdAt;
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
-				const sup = getSupplierLabel(s.supplierId);
+				const sup = getSupplierLabel(s.supplierId, s);
 				const user = getUserLabel(s.requestedByUserId || s.createdBy || 0, s.requestedByName);
 				const match =
 					matchesSearch(String(s.id)) ||
@@ -941,7 +947,7 @@
 				rows.push([
 					isCredit ? 'SUPPLIER CREDIT SETTLEMENT' : 'SUPPLIER DEPOSIT (WALLET)',
 					sp.documentNumber || `SP-${sp.id}`,
-					getSupplierLabel(sp.supplierId),
+					sp.isWalkIn || (!sp.supplierId && sp.supplierName) ? `${sp.supplierName || 'Walk-in Supplier'} (Walk-in)` : getSupplierLabel(sp.supplierId),
 					sp.amount.toFixed(3),
 					getPaymentChannelLabel(sp.paymentMethod, sp.sourceAccountId || null, sp.sourceBankId || null),
 					sp.description || (isCredit ? 'Credit debt settlement' : 'Prepaid wallet deposit'),
@@ -2424,7 +2430,7 @@
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					{@const st = (item.serviceType || '').toLowerCase()}
 					{@const isCredit = st.includes('credit')}
-					{@const supLabel = getSupplierLabel(item.supplierId)}
+					{@const supLabel = getSupplierLabel(item.supplierId, item)}
 
 					<div class={[
 						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
