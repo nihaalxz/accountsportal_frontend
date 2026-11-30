@@ -194,6 +194,15 @@
 		});
 	});
 
+	let cyclePaidTotal = $derived(
+		dashboard?.totalPeriodPaidAmount ??
+			(dashboard?.wallets ?? []).reduce((sum, w) => sum + (w.periodPaidAmount ?? 0), 0)
+	);
+	let cyclePaidCount = $derived(
+		dashboard?.periodPaidStaffCount ??
+			(dashboard?.wallets ?? []).filter((w) => (w.periodPaidAmount ?? 0) > 0).length
+	);
+
 	function formatAmount(val: number, curr = 'BHD', showSign = false) {
 		const abs = Math.abs(val || 0).toLocaleString('en-US', {
 			minimumFractionDigits: 3,
@@ -356,11 +365,11 @@
 				+{formatAmount(dashboard?.totalAdvancesPaid ?? 0)}
 			</div>
 			<p class="text-[11px] text-muted-foreground mt-1">Paid ahead of month-end accrual</p>
-			{#if (dashboard?.totalPeriodAdvances ?? 0) > 0}
+			{#if cyclePaidTotal > 0}
 				<div class="mt-2 pt-2 border-t border-border/60 flex items-center justify-between text-[11px]">
-					<span class="text-muted-foreground">Unsettled cycle advances</span>
+					<span class="text-muted-foreground">Paid / Adv (open cycle)</span>
 					<span class="font-mono font-bold text-amber-600 dark:text-amber-400">
-						{formatAmount(dashboard?.totalPeriodAdvances ?? 0)} ({dashboard?.periodAdvanceStaffCount ?? 0} staff)
+						{formatAmount(cyclePaidTotal)} ({cyclePaidCount} staff)
 					</span>
 				</div>
 			{/if}

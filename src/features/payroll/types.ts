@@ -148,6 +148,8 @@ export interface StaffWalletsDashboard {
 	wallets: StaffWalletSummary[];
 	totalPeriodAdvances?: number;
 	periodAdvanceStaffCount?: number;
+	totalPeriodPaidAmount?: number;
+	periodPaidStaffCount?: number;
 }
 
 export interface StaffWalletTransaction {
