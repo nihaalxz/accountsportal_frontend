@@ -134,6 +134,8 @@ export interface StaffWalletSummary {
 	lastAccruedMonth?: number | null;
 	lastAccruedYear?: number | null;
 	lastTransactionAt?: string | null;
+	periodAdvances?: number;
+	periodPaidAmount?: number;
 }
 
 export interface StaffWalletsDashboard {
@@ -144,6 +146,8 @@ export interface StaffWalletsDashboard {
 	advanceStaffCount: number;
 	settledStaffCount: number;
 	wallets: StaffWalletSummary[];
+	totalPeriodAdvances?: number;
+	periodAdvanceStaffCount?: number;
 }
 
 export interface StaffWalletTransaction {

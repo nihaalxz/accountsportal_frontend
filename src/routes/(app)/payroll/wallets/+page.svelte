@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { hasRole } from '$lib/stores/auth';
+	import { BAHRAIN_TIMEZONE } from '$lib/formatters/date';
 	import {
 		getStaffWallets,
 		previewMonthlyAccrual,
@@ -69,6 +70,53 @@
 		const dayText = s.useLastDayOfMonth ? 'Last day of month' : `Day ${s.accrualDayOfMonth} of month`;
 		const hourText = `${String(s.accrualHourAst).padStart(2, '0')}:00 AST`;
 		return `${dayText} at ${hourText}`;
+	}
+
+	function parseScheduledAst(value: string | null | undefined): Date | null {
+		if (!value) return null;
+		const trimmed = value.trim();
+		if (!trimmed) return null;
+		const hasOffset = /([Zz]|[+-]\d{2}:?\d{2})$/.test(trimmed);
+		const normalized = hasOffset ? trimmed : `${trimmed.replace(' ', 'T')}+03:00`;
+		const date = new Date(normalized);
+		return isNaN(date.getTime()) ? null : date;
+	}
+
+	function formatScheduledAstDate(value: string | null | undefined): string {
+		const date = parseScheduledAst(value);
+		if (!date) return '—';
+		return new Intl.DateTimeFormat('en-US', {
+			year: 'numeric',
+			month: 'short',
+			day: 'numeric',
+			timeZone: BAHRAIN_TIMEZONE
+		}).format(date);
+	}
+
+	function formatScheduledAstDateTime(value: string | null | undefined): string {
+		const date = parseScheduledAst(value);
+		if (!date) return '—';
+		const astText = new Intl.DateTimeFormat('en-US', {
+			year: 'numeric',
+			month: 'short',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+			hour12: true,
+			timeZone: BAHRAIN_TIMEZONE
+		}).format(date);
+		const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (localTz && localTz !== BAHRAIN_TIMEZONE && localTz !== 'Asia/Qatar' && localTz !== 'Asia/Riyadh') {
+			const localText = new Intl.DateTimeFormat('en-US', {
+				month: 'short',
+				day: 'numeric',
+				hour: 'numeric',
+				minute: '2-digit',
+				hour12: true
+			}).format(date);
+			return `${astText} AST (${localText} local)`;
+		}
+		return `${astText} AST`;
 	}
 
 	onMount(async () => {
@@ -230,7 +278,7 @@
 					<Clock class="h-3.5 w-3.5 text-primary" />
 					<span>Auto-reset schedule: <strong class="text-foreground">{formatScheduleSummary(schedule)}</strong></span>
 					{#if schedule.autoAccrualEnabled}
-						<span class="text-muted-foreground">· Next: {new Date(schedule.nextScheduledRunAst).toLocaleDateString()}</span>
+						<span class="text-muted-foreground">· Next: {formatScheduledAstDate(schedule.nextScheduledRunAst)} (AST)</span>
 					{/if}
 				</p>
 			{/if}
@@ -308,6 +356,14 @@
 				+{formatAmount(dashboard?.totalAdvancesPaid ?? 0)}
 			</div>
 			<p class="text-[11px] text-muted-foreground mt-1">Paid ahead of month-end accrual</p>
+			{#if (dashboard?.totalPeriodAdvances ?? 0) > 0}
+				<div class="mt-2 pt-2 border-t border-border/60 flex items-center justify-between text-[11px]">
+					<span class="text-muted-foreground">Unsettled cycle advances</span>
+					<span class="font-mono font-bold text-amber-600 dark:text-amber-400">
+						{formatAmount(dashboard?.totalPeriodAdvances ?? 0)} ({dashboard?.periodAdvanceStaffCount ?? 0} staff)
+					</span>
+				</div>
+			{/if}
 		</div>
 
 		<div class="bg-card p-5 rounded-2xl border border-border shadow-sm">
@@ -386,6 +442,7 @@
 							<th class="py-3 px-4">Employee</th>
 							<th class="py-3 px-4">Portal</th>
 							<th class="py-3 px-4 text-right">Monthly Salary</th>
+							<th class="py-3 px-4 text-right">Paid / Adv (Cycle)</th>
 							<th class="py-3 px-4">Last Accrued</th>
 							<th class="py-3 px-4 text-right">Wallet Balance</th>
 						</tr>
@@ -411,6 +468,22 @@
 									<div class="font-bold text-foreground">{formatAmount(w.basicSalary, w.currency)}</div>
 									{#if w.defaultMonthlyIncentive > 0}
 										<div class="text-[10px] text-muted-foreground">+{formatAmount(w.defaultMonthlyIncentive, w.currency)} inc</div>
+									{/if}
+								</td>
+								<td class="py-3.5 px-4 text-right font-mono">
+									{#if (w.periodPaidAmount ?? 0) > 0}
+										<div class="font-bold text-amber-600 dark:text-amber-400">
+											{formatAmount(w.periodPaidAmount ?? 0, w.currency)}
+										</div>
+										<div class="text-[10px] text-muted-foreground">
+											{(w.periodAdvances ?? 0) > 0
+												? ((w.periodAdvances ?? 0) === (w.periodPaidAmount ?? 0)
+													? 'Advance'
+													: `Incl. ${formatAmount(w.periodAdvances ?? 0, w.currency)} adv`)
+												: 'Paid / Deducted'}
+										</div>
+									{:else}
+										<span class="text-muted-foreground">—</span>
 									{/if}
 								</td>
 								<td class="py-3.5 px-4 text-muted-foreground">
@@ -624,7 +697,7 @@
 
 				{#if schedule}
 					<div class="p-3 rounded-xl bg-muted/40 border border-border text-[11px] text-muted-foreground">
-						Next scheduled reset: <strong class="text-foreground">{new Date(schedule.nextScheduledRunAst).toLocaleString()}</strong>
+						Next scheduled reset: <strong class="text-foreground">{formatScheduledAstDateTime(schedule.nextScheduledRunAst)}</strong>
 					</div>
 				{/if}
 
