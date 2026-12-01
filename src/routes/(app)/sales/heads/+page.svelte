@@ -32,7 +32,10 @@
 		CheckCircle2,
 		Trash2,
 		AlertTriangle,
-		FileSpreadsheet
+		FileSpreadsheet,
+		ArrowUpDown,
+		ArrowUp,
+		ArrowDown
 	} from 'lucide-svelte';
 
 	// ─── Interfaces ─────────────────────────────────────────────────────────────
@@ -85,7 +88,23 @@
 		totalWallet: 0
 	});
 
-	// Filters
+	// Filters & Sorting
+	type HeadSortField = 'id' | 'name' | 'contact' | 'address' | 'salesman' | 'wallet' | 'createdAt';
+	const SORTABLE_COLUMNS: Array<{
+		key: HeadSortField;
+		label: string;
+		align?: 'left' | 'right';
+		extraClass?: string;
+	}> = [
+		{ key: 'id', label: 'ID', extraClass: 'w-16' },
+		{ key: 'name', label: 'Client / Party' },
+		{ key: 'contact', label: 'Contact Details' },
+		{ key: 'address', label: 'Address' },
+		{ key: 'salesman', label: 'Assigned Salesman' },
+		{ key: 'wallet', label: 'Wallet Balance', align: 'right' },
+		{ key: 'createdAt', label: 'Created Date' }
+	];
+
 	let search = $state('');
 	let selectedSalesmanId = $state<string>('all');
 	let selectedType = $state<'all' | 'customer' | 'agent'>('all');
@@ -93,6 +112,25 @@
 	let pageSize = $state(25);
 	let totalCount = $state(0);
 	let totalPages = $state(1);
+	let sortBy = $state<HeadSortField>('createdAt');
+	let sortOrder = $state<'asc' | 'desc'>('desc');
+
+	function syncUrlParams() {
+		if (typeof window === 'undefined') return;
+		const params = new URLSearchParams();
+		if (currentPage > 1) params.set('page', String(currentPage));
+		if (pageSize !== 25) params.set('pageSize', String(pageSize));
+		if (sortBy !== 'createdAt' || sortOrder !== 'desc') {
+			params.set('sortBy', sortBy);
+			params.set('sortOrder', sortOrder);
+		}
+		if (selectedType !== 'all') params.set('type', selectedType);
+		if (selectedSalesmanId && selectedSalesmanId !== 'all') params.set('salesmanId', selectedSalesmanId);
+		if (search.trim()) params.set('search', search.trim());
+
+		const qs = params.toString();
+		goto(qs ? `?${qs}` : $page.url.pathname, { replaceState: true, noScroll: true, keepFocus: true });
+	}
 
 	// Salesman Options for Searchable Select
 	const salesmanOptions = $derived([
@@ -153,7 +191,9 @@
 		try {
 			const params = new URLSearchParams({
 				page: currentPage.toString(),
-				pageSize: pageSize.toString()
+				pageSize: pageSize.toString(),
+				sortBy,
+				sortOrder
 			});
 
 			if (search.trim()) {
@@ -240,12 +280,14 @@
 		currentPage = 1;
 		if (debounceTimer) clearTimeout(debounceTimer);
 		debounceTimer = setTimeout(() => {
+			syncUrlParams();
 			fetchHeads();
 		}, 300);
 	}
 
 	function handleFilterChange() {
 		currentPage = 1;
+		syncUrlParams();
 		fetchHeads();
 		fetchSummary();
 	}
@@ -253,6 +295,7 @@
 	function handleSalesmanChange(val: string | number) {
 		selectedSalesmanId = String(val);
 		currentPage = 1;
+		syncUrlParams();
 		fetchHeads();
 		fetchSummary();
 	}
@@ -260,6 +303,19 @@
 	function handleTypeChange(type: 'all' | 'customer' | 'agent') {
 		selectedType = type;
 		currentPage = 1;
+		syncUrlParams();
+		fetchHeads();
+	}
+
+	function handleSort(column: HeadSortField) {
+		if (sortBy === column) {
+			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+		} else {
+			sortBy = column;
+			sortOrder = 'asc';
+		}
+		currentPage = 1;
+		syncUrlParams();
 		fetchHeads();
 	}
 
@@ -267,7 +323,10 @@
 		search = '';
 		selectedSalesmanId = 'all';
 		selectedType = 'all';
+		sortBy = 'createdAt';
+		sortOrder = 'desc';
 		currentPage = 1;
+		syncUrlParams();
 		fetchHeads();
 		fetchSummary();
 	}
@@ -421,17 +480,37 @@
 	}
 
 	onMount(async () => {
-		const qSalesman = $page.url.searchParams.get('salesmanId');
+		const sp = $page.url.searchParams;
+		const qSalesman = sp.get('salesmanId');
 		if (qSalesman) {
 			selectedSalesmanId = qSalesman;
 		}
-		const qType = $page.url.searchParams.get('type');
+		const qType = sp.get('type');
 		if (qType && ['all', 'customer', 'agent'].includes(qType.toLowerCase())) {
-			selectedType = qType.toLowerCase() as any;
+			selectedType = qType.toLowerCase() as 'all' | 'customer' | 'agent';
 		}
-		const qSearch = $page.url.searchParams.get('search');
+		const qSearch = sp.get('search');
 		if (qSearch) {
 			search = qSearch;
+		}
+		const qPage = Number(sp.get('page'));
+		if (!isNaN(qPage) && qPage >= 1) {
+			currentPage = Math.floor(qPage);
+		}
+		const qPageSize = Number(sp.get('pageSize'));
+		if (!isNaN(qPageSize) && [10, 25, 50, 100].includes(qPageSize)) {
+			pageSize = qPageSize;
+		}
+		const qSortBy = sp.get('sortBy');
+		if (qSortBy) {
+			const matched = SORTABLE_COLUMNS.find((c) => c.key.toLowerCase() === qSortBy.toLowerCase());
+			if (matched) {
+				sortBy = matched.key;
+				const qSortOrder = sp.get('sortOrder')?.toLowerCase();
+				sortOrder = qSortOrder === 'desc' ? 'desc' : 'asc';
+			}
+		} else if (sp.get('sortOrder')?.toLowerCase() === 'asc') {
+			sortOrder = 'asc';
 		}
 
 		await Promise.all([loadSalesmen(), fetchHeads(), fetchSummary()]);
@@ -601,7 +680,7 @@
 				{#if search}
 					<button
 						type="button"
-						onclick={() => { search = ''; currentPage = 1; fetchHeads(); }}
+						onclick={() => { search = ''; currentPage = 1; syncUrlParams(); fetchHeads(); }}
 						class="absolute inset-y-0 right-2.5 flex items-center text-muted-foreground hover:text-foreground cursor-pointer"
 						title="Clear search"
 					>
@@ -624,7 +703,7 @@
 					</span>
 				{/if}
 
-				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search}
+				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 					<Button
 						variant="ghost"
 						size="sm"
@@ -639,7 +718,7 @@
 		</div>
 
 		<!-- Active Filters Chips row -->
-		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search}
+		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 			<div class="flex flex-wrap items-center gap-2 pt-1 border-t border-border/30 text-[11px]">
 				<span class="text-muted-foreground text-[10px] uppercase font-bold tracking-wider">Active:</span>
 
@@ -654,6 +733,7 @@
 							onclick={() => {
 								selectedSalesmanId = 'all';
 								currentPage = 1;
+								syncUrlParams();
 								fetchHeads();
 								fetchSummary();
 							}}
@@ -673,6 +753,7 @@
 							onclick={() => {
 								selectedType = 'all';
 								currentPage = 1;
+								syncUrlParams();
 								fetchHeads();
 							}}
 							title="Clear type filter"
@@ -691,9 +772,31 @@
 							onclick={() => {
 								search = '';
 								currentPage = 1;
+								syncUrlParams();
 								fetchHeads();
 							}}
 							title="Clear search query"
+						>
+							<X class="w-3 h-3" />
+						</button>
+					</span>
+				{/if}
+
+				{#if sortBy !== 'createdAt' || sortOrder !== 'desc'}
+					{@const sortCol = SORTABLE_COLUMNS.find((c) => c.key === sortBy)}
+					<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-muted border border-border font-medium text-foreground">
+						Sort: {sortCol?.label || sortBy} ({sortOrder.toUpperCase()})
+						<button
+							type="button"
+							class="hover:text-destructive transition-colors ml-0.5 cursor-pointer"
+							onclick={() => {
+								sortBy = 'createdAt';
+								sortOrder = 'desc';
+								currentPage = 1;
+								syncUrlParams();
+								fetchHeads();
+							}}
+							title="Reset sort order"
 						>
 							<X class="w-3 h-3" />
 						</button>
@@ -733,14 +836,28 @@
 			<div class="overflow-x-auto">
 				<table class="w-full min-w-[850px] text-left border-collapse text-xs">
 					<thead>
-						<tr class="bg-muted/30 border-b border-border text-muted-foreground font-semibold">
-							<th class="p-4 w-16 font-semibold">ID</th>
-							<th class="p-4 font-semibold">Client / Party</th>
-							<th class="p-4 font-semibold">Contact Details</th>
-							<th class="p-4 font-semibold">Address</th>
-							<th class="p-4 font-semibold">Assigned Salesman</th>
-							<th class="p-4 font-semibold text-right">Wallet Balance</th>
-							<th class="p-4 font-semibold">Created Date</th>
+						<tr class="bg-muted/30 border-b border-border text-muted-foreground font-semibold select-none">
+							{#each SORTABLE_COLUMNS as col (col.key)}
+								{@const isActive = sortBy === col.key}
+								<th
+									onclick={() => handleSort(col.key)}
+									class="p-4 font-semibold cursor-pointer hover:bg-muted/60 transition-colors {col.extraClass ?? ''} {col.align === 'right' ? 'text-right' : ''}"
+									aria-sort={isActive ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+								>
+									<div class="flex items-center gap-1.5 {col.align === 'right' ? 'justify-end' : ''}">
+										<span>{col.label}</span>
+										{#if isActive}
+											{#if sortOrder === 'asc'}
+												<ArrowUp class="h-3.5 w-3.5 text-primary shrink-0" />
+											{:else}
+												<ArrowDown class="h-3.5 w-3.5 text-primary shrink-0" />
+											{/if}
+										{:else}
+											<ArrowUpDown class="h-3.5 w-3.5 text-muted-foreground/45 shrink-0" />
+										{/if}
+									</div>
+								</th>
+							{/each}
 							<th class="p-4 font-semibold text-center w-28">Actions</th>
 						</tr>
 					</thead>
@@ -948,6 +1065,7 @@
 						disabled={currentPage <= 1 || loading}
 						onclick={() => {
 							currentPage--;
+							syncUrlParams();
 							fetchHeads();
 						}}
 					>
@@ -963,6 +1081,7 @@
 						disabled={currentPage >= totalPages || loading}
 						onclick={() => {
 							currentPage++;
+							syncUrlParams();
 							fetchHeads();
 						}}
 					>
