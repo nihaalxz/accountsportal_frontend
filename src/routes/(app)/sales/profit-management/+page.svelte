@@ -643,15 +643,34 @@
 		}
 
 		isSubmittingAdjustment = true;
-		const previousProfit = adjustingRecord.profitAmount;
+		const targetRecord = adjustingRecord;
+		const previousProfit = targetRecord.profitAmount;
 		const finalProfit = projectedNewProfit;
-		const recordDoc = adjustingRecord.documentNumber || `#${adjustingRecord.bookingId}`;
+		const recordDoc = targetRecord.documentNumber || `#${targetRecord.bookingId}`;
 
 		try {
-			adjustingRecord.profitAmount = finalProfit;
+			const res = await apiFetch<{ success?: boolean }>('api/sales-entries/profit-adjustments', {
+				method: 'POST',
+				body: JSON.stringify({
+					bookingType: targetRecord.bookingType,
+					bookingIdOrRef: String(targetRecord.bookingId),
+					adjustmentType: 2,
+					amount: delta,
+					referenceType: 'manual_adjustment',
+					referenceId: targetRecord.documentNumber || String(targetRecord.bookingId),
+					idempotencyKey: `adj_${targetRecord.bookingType}_${targetRecord.bookingId}_${Date.now()}`,
+					description: adjustReason.trim()
+				})
+			});
+
+			if (res && res.success === false) {
+				throw new Error('Adjustment could not be applied.');
+			}
+
+			targetRecord.profitAmount = finalProfit;
 
 			const matchIndex = allProfitRecords.findIndex(
-				(item) => item.bookingType === adjustingRecord!.bookingType && item.bookingId === adjustingRecord!.bookingId
+				(item) => item.bookingType === targetRecord.bookingType && item.bookingId === targetRecord.bookingId
 			);
 			if (matchIndex >= 0 && allProfitRecords[matchIndex]) {
 				const existing = allProfitRecords[matchIndex]!;
@@ -663,14 +682,14 @@
 
 			const historyItem: ProfitModificationItem = {
 				id: `mod_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-				recordId: adjustingRecord.id,
-				bookingType: adjustingRecord.bookingType,
-				bookingId: adjustingRecord.bookingId,
-				documentNumber: adjustingRecord.documentNumber,
-				salesmanId: adjustingRecord.salesmanId,
-				salesmanName: adjustingRecord.salesmanName,
-				clientName: adjustingRecord.clientName,
-				payableAmount: adjustingRecord.payableAmount,
+				recordId: targetRecord.id,
+				bookingType: targetRecord.bookingType,
+				bookingId: targetRecord.bookingId,
+				documentNumber: targetRecord.documentNumber,
+				salesmanId: targetRecord.salesmanId,
+				salesmanName: targetRecord.salesmanName,
+				clientName: targetRecord.clientName,
+				payableAmount: targetRecord.payableAmount,
 				previousProfit: previousProfit,
 				newProfit: finalProfit,
 				deltaAmount: delta,
@@ -680,22 +699,9 @@
 			};
 			saveModificationHistory(historyItem);
 
-			await apiFetch('api/sales-entries/profit-adjustments', {
-				method: 'POST',
-				body: JSON.stringify({
-					bookingType: adjustingRecord.bookingType,
-					bookingIdOrRef: String(adjustingRecord.bookingId),
-					adjustmentType: 2,
-					amount: delta,
-					referenceType: 'manual_adjustment',
-					referenceId: adjustingRecord.documentNumber || String(adjustingRecord.bookingId),
-					idempotencyKey: `adj_${adjustingRecord.bookingType}_${adjustingRecord.bookingId}_${Date.now()}`,
-					description: adjustReason.trim()
-				})
-			});
-
 			toast.success(`Profit updated to ${finalProfit.toFixed(3)} BHD (${delta >= 0 ? '+' : ''}${delta.toFixed(3)} BHD) for ${recordDoc}`);
 			showAdjustModal = false;
+			adjustingRecord = null;
 
 			await loadAllData();
 		} catch (err: any) {
@@ -1638,7 +1644,7 @@
 							<input
 								id="targetProfitInput"
 								type="number"
-								step="0.001"
+								step="any"
 								placeholder="Enter exact new profit..."
 								bind:value={targetProfitAmount}
 								class="flex-1 h-full px-3 bg-transparent font-mono text-xs font-bold text-foreground focus:outline-none"
@@ -1659,7 +1665,7 @@
 							<input
 								id="adjustAmtInput"
 								type="number"
-								step="0.001"
+								step="any"
 								placeholder="+10.000 (increase) or -5.000 (deduct)"
 								bind:value={adjustDeltaAmount}
 								class="flex-1 h-full px-3 bg-transparent font-mono text-xs font-bold text-foreground focus:outline-none"
@@ -1733,6 +1739,7 @@
 				<!-- Actions -->
 				<div class="flex items-center justify-end gap-2 pt-3 border-t border-border">
 					<Button
+						type="button"
 						variant="outline"
 						class="h-8.5 rounded-xl cursor-pointer"
 						onclick={() => showAdjustModal = false}
@@ -1741,6 +1748,7 @@
 						Cancel
 					</Button>
 					<Button
+						type="submit"
 						class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 font-semibold"
 						disabled={isSubmittingAdjustment || !adjustReason.trim() || Math.abs(calculatedDelta) < 0.0001}
 					>
