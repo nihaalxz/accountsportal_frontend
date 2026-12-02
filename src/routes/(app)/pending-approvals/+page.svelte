@@ -100,10 +100,14 @@
 		transactionType: string;
 		amount: number;
 		paymentMethod: string;
+		referenceType?: string | null;
+		referenceId?: string | null;
 		description: string | null;
 		status: string;
 		createdBy: number;
 		createdAt: string;
+		approvedBy?: number | null;
+		approvedByName?: string | null;
 		approvedAt?: string | null;
 		createdByName?: string;
 		sourceAccountName?: string;
@@ -162,6 +166,7 @@
 		requestedByUserId?: number;
 		requestedByName?: string | null;
 		requestedAt?: string;
+		approvedByUserId?: number | null;
 		approvedAt?: string | null;
 		rowVersion?: string;
 		documentNumber?: string | null;
@@ -406,7 +411,7 @@
 			] = await Promise.all([
 				apiFetch<PendingApprovalItem[]>(`api/pending-approvals?status=${paStatus}`).catch(() => []),
 				apiFetch<PendingExpenseItem[]>('api/Expenses').catch(() => []),
-				apiFetch<PendingTransactionItem[]>(`api/Transaction?status=${txnStatus}`).catch(() => []),
+				apiFetch<PendingTransactionItem[]>(`api/Transaction?status=${txnStatus}&pageSize=1000`).catch(() => []),
 				apiFetch<PendingJournalItem[]>('api/JournalEntries').catch(() => []),
 				apiFetch<any[]>(`api/purchase-returns?status=${prStatus}`).catch(() => []),
 				apiFetch<any[]>(`api/sales-returns?status=${srStatus}`).catch(() => []),
@@ -487,6 +492,32 @@
 			loading = false;
 		}
 	}
+
+	function isMasterAccountantUserId(userId: number | null | undefined): boolean {
+		if (!userId) return false;
+		if (staffUsers.length === 0) return true;
+		const u = staffUsers.find((user) => Number(user.id) === Number(userId));
+		if (!u) return false;
+		const role = (u.role || u.userType || '').toLowerCase().trim();
+		return role === 'master_accountant' || role === 'master accountant';
+	}
+
+	const EXCLUDED_TREASURY_TXN_REF_TYPES = new Set([
+		'visa',
+		'flight',
+		'hotel',
+		'holiday',
+		'transport',
+		'vfs',
+		'other',
+		'sale',
+		'receipt',
+		'expense',
+		'supplier_wallet',
+		'supplier_credit_clearance',
+		'supplier_payment',
+		'salary'
+	]);
 
 	function getUserLabel(userId: number, directName?: string | null): string {
 		if (directName && directName.trim() && !directName.startsWith('User #') && !directName.startsWith('Staff #')) {
@@ -582,6 +613,15 @@
 	const filteredTransactions = $derived(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		return pendingTransactions.filter((t) => {
+			const txType = (t.transactionType || '').toLowerCase();
+			const refType = (t.referenceType || '').toLowerCase();
+			if (txType !== 'contra' && refType && EXCLUDED_TREASURY_TXN_REF_TYPES.has(refType)) {
+				return false;
+			}
+			if (useApprovedDate && !isMasterAccountantUserId(t.approvedBy)) {
+				return false;
+			}
+
 			const dt = useApprovedDate ? (t.approvedAt || t.createdAt) : t.createdAt;
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
@@ -646,6 +686,9 @@
 	const filteredSupplierSettlements = $derived(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		return pendingSupplierSettlements.filter((s) => {
+			if (useApprovedDate && !isMasterAccountantUserId(s.approvedByUserId)) {
+				return false;
+			}
 			const dt = useApprovedDate ? (s.approvedAt || s.requestedAt || s.createdAt) : (s.requestedAt || s.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
