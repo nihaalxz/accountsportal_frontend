@@ -92,6 +92,7 @@
 		notes: string | null;
 		createdBy: number;
 		createdAt: string;
+		approvedAt?: string | null;
 	}
 
 	interface PendingTransactionItem {
@@ -103,6 +104,7 @@
 		status: string;
 		createdBy: number;
 		createdAt: string;
+		approvedAt?: string | null;
 		createdByName?: string;
 		sourceAccountName?: string;
 		destinationAccountName?: string;
@@ -160,6 +162,7 @@
 		requestedByUserId?: number;
 		requestedByName?: string | null;
 		requestedAt?: string;
+		approvedAt?: string | null;
 		rowVersion?: string;
 		documentNumber?: string | null;
 	}
@@ -522,8 +525,7 @@
 		if (!dateStr) return true;
 		const d = new Date(dateStr);
 		if (isNaN(d.getTime())) return true;
-		const parts = d.toISOString().split('T');
-		const dateOnly = parts[0] || '';
+		const dateOnly = getBahrainDateString(d);
 
 		if (statusFilter === 'approved_today') {
 			const today = getTodayDateString();
@@ -563,7 +565,8 @@
 			const cat = categoriesList.find((c: any) => Number(c.id) === Number(e.expenseCategoryId));
 			if (cat && (cat.category === 'Contra' || cat.name === 'Internal Contra Transfer')) return false;
 
-			const dt = e.expenseDate || e.createdAt;
+			const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
+			const dt = useApprovedDate ? (e.approvedAt || e.createdAt || e.expenseDate) : (e.expenseDate || e.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const catLabel = getCategoryLabel(e.expenseCategoryId);
@@ -577,8 +580,9 @@
 
 
 	const filteredTransactions = $derived(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		return pendingTransactions.filter((t) => {
-			const dt = t.createdAt;
+			const dt = useApprovedDate ? (t.approvedAt || t.createdAt) : t.createdAt;
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const user = getUserLabel(t.createdBy, t.createdByName);
@@ -640,8 +644,9 @@
 	});
 
 	const filteredSupplierSettlements = $derived(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		return pendingSupplierSettlements.filter((s) => {
-			const dt = s.requestedAt || s.createdAt;
+			const dt = useApprovedDate ? (s.approvedAt || s.requestedAt || s.createdAt) : (s.requestedAt || s.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const sup = getSupplierLabel(s.supplierId, s);
