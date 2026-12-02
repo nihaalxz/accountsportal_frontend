@@ -129,16 +129,17 @@
 	type ProfitDealStatusFilter = 'all' | 'open' | 'closed';
 	let profitDealStatusFilter = $state<ProfitDealStatusFilter>('all');
 
-	// Date filtering states
-	let startDate = $state('');
-	let endDate = $state('');
+	// Date filtering states (default to Today in Bahrain AST)
+	const initialTodayDate = getBahrainDateString();
+	let startDate = $state(initialTodayDate);
+	let endDate = $state(initialTodayDate);
 	type PresetType = 'all' | 'today' | 'this_week' | 'this_month' | 'last_30' | 'this_year';
-	let activePreset = $state<PresetType>('all');
+	let activePreset = $state<PresetType>('today');
 
 	// Individual Salesman Date filtering states
-	let indStartDate = $state('');
-	let indEndDate = $state('');
-	let indActivePreset = $state<PresetType>('all');
+	let indStartDate = $state(initialTodayDate);
+	let indEndDate = $state(initialTodayDate);
+	let indActivePreset = $state<PresetType>('today');
 	let indSalesmanReport = $state<SalesmanReportResponse | null>(null);
 	let indSummaryLoading = $state(false);
 	
@@ -612,7 +613,8 @@
 				'Margin %',
 				'Profit Type',
 				'Cost Source',
-				'Date'
+				'Booked Date',
+				'Closed Date'
 			];
 
 			const rows: (string | number | boolean | null | undefined)[][] = recordsToExport.map((row) => {
@@ -633,6 +635,9 @@
 				const costSource = formatCostSource(row.supplierCostSource);
 				const rawDate = row.bookingCreatedAt || row.createdAt;
 				const dateFormatted = rawDate ? new Date(rawDate).toLocaleDateString('en-GB') : '—';
+				const closedDateFormatted = row.isFinal && (row.finalizedAt || row.updatedAt)
+					? new Date(row.finalizedAt || row.updatedAt).toLocaleDateString('en-GB')
+					: '—';
 
 				return [
 					docNo,
@@ -648,7 +653,8 @@
 					margin,
 					profitType,
 					costSource,
-					dateFormatted
+					dateFormatted,
+					closedDateFormatted
 				];
 			});
 
@@ -1611,13 +1617,18 @@
 																		<th class="p-2.5 text-right w-28">Approved Cost</th>
 																		<th class="p-2.5 text-right w-28">Open Deal</th>
 																		<th class="p-2.5 text-right w-28">Closed Deal</th>
-																		<th class="p-2.5 w-28">Date</th>
+																		<th class="p-2.5 w-28">Closed Date</th>
 																	</tr>
 																</thead>
 																<tbody class="divide-y divide-border/40 text-foreground">
 																	{#each filteredProfitRecordsData as row}
 																		<tr class="hover:bg-muted/5 transition-colors">
-																			<td class="p-2.5 font-mono font-bold text-foreground text-[10px]">{row.documentNumber || `#${row.bookingId}`}</td>
+																			<td class="p-2.5 font-mono text-[10px]">
+																				<div class="font-bold text-foreground">{row.documentNumber || `#${row.bookingId}`}</div>
+																				<div class="text-muted-foreground font-normal mt-0.5">
+																					Booked: <DateDisplay value={row.bookingCreatedAt} />
+																				</div>
+																			</td>
 																			<td class="p-2.5 text-muted-foreground font-semibold uppercase">{row.bookingType}</td>
 																			<td class="p-2.5 text-center">
 																				{#if row.isFinal}
@@ -1656,8 +1667,14 @@
 																					<span class="text-muted-foreground/40 font-normal">—</span>
 																				{/if}
 																			</td>
-																			<td class="p-2.5 font-mono text-muted-foreground text-[10px]">
-																				<DateDisplay value={row.bookingCreatedAt} />
+																			<td class="p-2.5 font-mono text-[10px]">
+																				{#if row.isFinal && (row.finalizedAt || row.updatedAt)}
+																					<span class="text-emerald-600 dark:text-emerald-400 font-semibold">
+																						<DateDisplay value={row.finalizedAt || row.updatedAt} />
+																					</span>
+																				{:else}
+																					<span class="text-muted-foreground/40">—</span>
+																				{/if}
 																			</td>
 																		</tr>
 																	{/each}
