@@ -1035,8 +1035,8 @@
 				<p>Prepared By: Texas Accounts Department</p>
 				<p>Thank you for choosing Texas Travel.</p>
 			</div>
-			<div class="text-right border-t border-black pt-2 w-48 text-center font-bold">
-				Authorized Signature
+			<div class="text-right pt-2 italic text-gray-600">
+				This is computer generated document no signature required
 			</div>
 		</div>
 	</div>

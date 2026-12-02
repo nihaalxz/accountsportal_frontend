@@ -827,8 +827,8 @@
 					<p class="font-bold text-black">Texas Travels Accounts Management</p>
 					<p>Confidential & Proprietary Statement Document</p>
 				</div>
-				<div class="text-right border-t border-black pt-2 w-48">
-					<p class="font-bold text-black text-center">Authorized Signature</p>
+				<div class="text-right pt-2">
+					<p class="italic text-gray-600">This is computer generated document no signature required</p>
 				</div>
 			</div>
 		</div>
