@@ -211,6 +211,14 @@
 		goto(url.pathname + url.search, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
+	function getDetailUrl(category: string, id: number): string {
+		const params = new URLSearchParams();
+		if (statusFilter) params.set('status', statusFilter);
+		if (activeTab && activeTab !== 'all') params.set('tab', activeTab);
+		const qs = params.toString();
+		return `/pending-approvals/${category}/${id}${qs ? `?${qs}` : ''}`;
+	}
+
 	// Filtering & Date Range State
 	let statusFilter = $state<'pending' | 'approved_today' | 'approved_all' | 'all'>('pending');
 	let datePreset = $state<'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom'>('all');
@@ -1992,11 +2000,18 @@
 									{/if}
 								</div>
 
-								<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+								<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 									<span>Submitted by</span>
 									<span class="font-bold text-foreground">{item.submittedByName}</span>
 									<span>·</span>
 									<span class="font-mono">{formatDateTime(item.submittedAt)}</span>
+									<a
+										href={getDetailUrl('approval', item.id)}
+										class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									>
+										<span>View Details</span>
+										<ChevronRight class="h-3 w-3" />
+									</a>
 								</div>
 							</div>
 
@@ -2172,11 +2187,18 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{getUserLabel(expense.createdBy)}</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(expense.expenseDate || expense.createdAt)}</span>
+								<a
+									href={getDetailUrl('expense', expense.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 
@@ -2281,11 +2303,18 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{getUserLabel(txn.createdBy, txn.createdByName)}</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(txn.createdAt)}</span>
+								<a
+									href={getDetailUrl('transaction', txn.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 
@@ -2393,11 +2422,18 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{journal.createdByName || 'System User'}</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(journal.createdAt)}</span>
+								<a
+									href={getDetailUrl('journal', journal.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 
@@ -2524,13 +2560,20 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">
 									{item.requestedByName || getUserLabel(item.requestedByUserId || item.createdBy || 0)}
 								</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(item.requestedAt || item.createdAt)}</span>
+								<a
+									href={getDetailUrl('supplier-settlement', item.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 
@@ -2638,11 +2681,18 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{getUserLabel(pr.requestedByUserId, pr.creatorName || pr.requestedByName)}</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(pr.requestedAt || pr.createdAt)}</span>
+								<a
+									href={getDetailUrl('purchase-return', pr.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 
@@ -2744,11 +2794,18 @@
 								{/if}
 							</div>
 
-							<div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{getUserLabel(sr.requestedByUserId, sr.creatorName || sr.requestedByName)}</span>
 								<span>·</span>
 								<span class="font-mono">{formatDateTime(sr.requestedAt || sr.createdAt)}</span>
+								<a
+									href={getDetailUrl('sales-return', sr.id)}
+									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
 							</div>
 						</div>
 

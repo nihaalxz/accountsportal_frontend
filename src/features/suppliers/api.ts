@@ -58,6 +58,13 @@ export async function getSupplierPayments(
 	});
 }
 
+export async function getSupplierPaymentById(
+	id: number,
+	signal?: AbortSignal
+): Promise<SupplierPaymentResponse> {
+	return apiFetch<SupplierPaymentResponse>(`/api/supplier-payments/${id}`, { signal });
+}
+
 export async function createSupplierPayment(
 	data: CreateSupplierPaymentRequest,
 	idempotencyKey?: string,
@@ -183,6 +190,20 @@ export async function getSalesReturns(
 		params: options,
 		signal
 	});
+}
+
+export async function getPurchaseReturnById(
+	id: number,
+	signal?: AbortSignal
+): Promise<PurchaseReturnResponse> {
+	return apiFetch<PurchaseReturnResponse>(`/api/purchase-returns/${id}`, { signal });
+}
+
+export async function getSalesReturnById(
+	id: number,
+	signal?: AbortSignal
+): Promise<SalesReturnResponse> {
+	return apiFetch<SalesReturnResponse>(`/api/sales-returns/${id}`, { signal });
 }
 
 export async function createSalesReturn(
