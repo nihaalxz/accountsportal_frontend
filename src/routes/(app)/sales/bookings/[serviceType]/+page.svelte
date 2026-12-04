@@ -228,6 +228,38 @@
 			col.visible = !col.visible;
 		}
 	}
+
+	const PROCESSING_STATUS_TONES = {
+		emerald:
+			'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+		sky: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+		amber:
+			'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+		rose: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+		purple:
+			'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
+		neutral: 'bg-muted text-muted-foreground border-border'
+	} as const;
+
+	type ProcessingStatusTone = keyof typeof PROCESSING_STATUS_TONES;
+
+	const PROCESSING_STATUS_GROUPS: Array<[ProcessingStatusTone, string[]]> = [
+		['emerald', ['paid', 'approved', 'completed', 'success', 'active', 'confirmed', 'issued', 'verified', 'delivered', 'closed', 'deal_closed']],
+		['sky', ['processing', 'in_progress', 'submitted', 'under_review', 'documents_resubmitted', 'operator_work_complete']],
+		['amber', ['pending', 'partial', 'draft', 'awaiting', 'on_hold', 'document_update_requested', 'documents_required']],
+		['rose', ['cancelled', 'canceled', 'failed', 'rejected', 'declined', 'overdue']],
+		['purple', ['refunded', 'returned']]
+	];
+
+	function getProcessingStatusBadge(status: string | null | undefined): { label: string; className: string } | null {
+		const raw = (status || '').trim();
+		if (!raw) return null;
+		const normalized = raw.toLowerCase().replace(/[\s-]+/g, '_');
+		const tone: ProcessingStatusTone =
+			PROCESSING_STATUS_GROUPS.find(([, statuses]) => statuses.includes(normalized))?.[0] ?? 'neutral';
+		const label = raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+		return { label, className: PROCESSING_STATUS_TONES[tone] };
+	}
 </script>
 
 <svelte:head>
@@ -473,7 +505,16 @@
 								<td class="p-4 font-mono font-bold text-foreground"><MoneyDisplay amount={row.payableAmount} /></td>
 							{/if}
 							{#if columns.processingStatus?.visible}
-								<td class="p-4 capitalize text-muted-foreground font-semibold">{row.processingStatus || '—'}</td>
+								{@const statusBadge = getProcessingStatusBadge(row.processingStatus)}
+								<td class="p-4">
+									{#if statusBadge}
+										<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap {statusBadge.className}">
+											{statusBadge.label}
+										</span>
+									{:else}
+										<span class="text-muted-foreground font-semibold">—</span>
+									{/if}
+								</td>
 							{/if}
 							{#if columns.isDealClosed?.visible}
 								<td class="p-4">

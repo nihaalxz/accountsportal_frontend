@@ -22,6 +22,7 @@
 
 	let searchQuery = $state('');
 	let statusFilter = $state<'all' | 'active' | 'inactive'>('all');
+	let roleFilter = $state<string>('all');
 	let currentPage = $state(1);
 	let pageSize = $state(50);
 
@@ -38,6 +39,7 @@
 	$effect(() => {
 		const _q = searchQuery;
 		const _s = statusFilter;
+		const _r = roleFilter;
 		currentPage = 1;
 	});
 
@@ -46,6 +48,10 @@
 
 		if (statusFilter === 'active') list = list.filter((u: StaffUserResponse) => u.isActive);
 		else if (statusFilter === 'inactive') list = list.filter((u: StaffUserResponse) => !u.isActive);
+
+		if (props.portal === 'operational' && roleFilter !== 'all') {
+			list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
+		}
 
 		if (searchQuery.trim()) {
 			const q = searchQuery.toLowerCase().trim();
@@ -133,6 +139,18 @@
 				<option value="active">Active Only</option>
 				<option value="inactive">Inactive Only</option>
 			</select>
+
+			{#if props.portal === 'operational'}
+				<select
+					bind:value={roleFilter}
+					class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
+				>
+					<option value="all">All Roles</option>
+					<option value="operations">Ops Staff</option>
+					<option value="receptionist">Receptionist</option>
+					<option value="admin">Ops Administrator</option>
+				</select>
+			{/if}
 		</div>
 
 		<div class="flex items-center justify-between sm:justify-end gap-3">
@@ -311,10 +329,10 @@
 												<button
 													onclick={() => openEditModal(u)}
 													class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-purple-200/80 bg-purple-500/10 text-purple-700 hover:bg-purple-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-													title="Edit Operational Permissions"
+													title="Edit Operational Role & Permissions"
 												>
 													<Pencil class="h-3 w-3" />
-													<span>Permissions</span>
+													<span>Role / Access</span>
 												</button>
 											{/if}
 										</div>

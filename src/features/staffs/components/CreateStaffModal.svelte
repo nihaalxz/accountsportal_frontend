@@ -21,11 +21,20 @@
 
 	let props = $props<{
 		open: boolean;
+		defaultPortal?: PortalType;
 		onClose: () => void;
 		onCreated: (portal: PortalType) => void;
 	}>();
 
 	let selectedPortal = $state<PortalType>('accounts');
+	let wasOpen = false;
+
+	$effect(() => {
+		if (props.open && !wasOpen) {
+			selectedPortal = props.defaultPortal ?? 'accounts';
+		}
+		wasOpen = props.open;
+	});
 
 	// Isolated form state per portal
 	let forms = $state({
@@ -45,7 +54,7 @@
 			name: '',
 			email: '',
 			password: '',
-			role: 'Operations',
+			role: 'Operations' as 'Operations' | 'Receptionist' | 'Admin',
 			permVisas: true,
 			permVfs: true,
 			permHolidays: true
@@ -108,19 +117,25 @@
 				toast.success(`Sales staff user "${f.name.trim()}" created successfully.`);
 			} else {
 				const f = forms.operational;
-				const permissions: string[] = [];
-				if (f.permVisas) permissions.push('visas');
-				if (f.permVfs) permissions.push('vfs');
-				if (f.permHolidays) permissions.push('holidays');
+				const permissions: string[] =
+					f.role === 'Admin'
+						? ['visas', 'vfs', 'holidays', 'manage_users']
+						: f.role === 'Receptionist'
+							? ['visas', 'vfs', 'holidays']
+							: [
+									...(f.permVisas ? ['visas'] : []),
+									...(f.permVfs ? ['vfs'] : []),
+									...(f.permHolidays ? ['holidays'] : [])
+								];
 
 				await createOperationalStaff({
 					name: f.name.trim(),
 					email: f.email.trim(),
 					password: f.password.trim(),
-					role: 'Operations',
+					role: f.role,
 					permissions
 				});
-				toast.success(`Operational staff user "${f.name.trim()}" created successfully.`);
+				toast.success(`Operational ${f.role} user "${f.name.trim()}" created successfully.`);
 			}
 
 			const currentPortal = selectedPortal;
@@ -322,37 +337,117 @@
 							</p>
 						</div>
 					{:else if selectedPortal === 'operational'}
-						<div class="space-y-2 pt-2 border-t border-border/60">
-							<span class="text-xs font-bold text-foreground flex items-center gap-1.5">
-								<ShieldCheck class="h-4 w-4 text-purple-600" />
-								Role Access Permissions (Operational Services)
-							</span>
-							<div class="space-y-2 bg-purple-500/5 p-3 rounded-xl border border-purple-200/60">
-								<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-									<input
-										type="checkbox"
-										bind:checked={forms.operational.permVisas}
-										class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-									/>
-									<span>Visa Services</span>
-								</label>
-								<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-									<input
-										type="checkbox"
-										bind:checked={forms.operational.permVfs}
-										class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-									/>
-									<span>VFS Services</span>
-								</label>
-								<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-									<input
-										type="checkbox"
-										bind:checked={forms.operational.permHolidays}
-										class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-									/>
-									<span>Holiday Packages</span>
-								</label>
+						<div class="space-y-3 pt-2 border-t border-border/60">
+							<div class="space-y-2">
+								<span class="text-xs font-bold text-foreground block">Operational Portal Role</span>
+								<div class="grid grid-cols-3 gap-2">
+									<label
+										class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+											{forms.operational.role === 'Operations'
+											? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+											: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+									>
+										<input
+											type="radio"
+											name="operationalRole"
+											value="Operations"
+											bind:group={forms.operational.role}
+											class="sr-only"
+										/>
+										<span class="text-xs">Ops Staff</span>
+										<span class="text-[10px] font-normal opacity-80">Processing</span>
+									</label>
+
+									<label
+										class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+											{forms.operational.role === 'Receptionist'
+											? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+											: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+									>
+										<input
+											type="radio"
+											name="operationalRole"
+											value="Receptionist"
+											bind:group={forms.operational.role}
+											class="sr-only"
+										/>
+										<span class="text-xs">Receptionist</span>
+										<span class="text-[10px] font-normal opacity-80">Visa Decision</span>
+									</label>
+
+									<label
+										class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+											{forms.operational.role === 'Admin'
+											? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+											: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+									>
+										<input
+											type="radio"
+											name="operationalRole"
+											value="Admin"
+											bind:group={forms.operational.role}
+											class="sr-only"
+										/>
+										<span class="text-xs">Ops Admin</span>
+										<span class="text-[10px] font-normal opacity-80">Full Control</span>
+									</label>
+								</div>
 							</div>
+
+							{#if forms.operational.role === 'Operations'}
+								<div class="space-y-2">
+									<span class="text-xs font-bold text-foreground flex items-center gap-1.5">
+										<ShieldCheck class="h-4 w-4 text-purple-600" />
+										Role Access Permissions (Operational Services)
+									</span>
+									<div class="space-y-2 bg-purple-500/5 p-3 rounded-xl border border-purple-200/60">
+										<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+											<input
+												type="checkbox"
+												bind:checked={forms.operational.permVisas}
+												class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+											/>
+											<span>Visa Services</span>
+										</label>
+										<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+											<input
+												type="checkbox"
+												bind:checked={forms.operational.permVfs}
+												class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+											/>
+											<span>VFS Services</span>
+										</label>
+										<label class="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+											<input
+												type="checkbox"
+												bind:checked={forms.operational.permHolidays}
+												class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+											/>
+											<span>Holiday Packages</span>
+										</label>
+									</div>
+								</div>
+							{:else if forms.operational.role === 'Receptionist'}
+								<div class="p-3 bg-purple-500/10 border border-purple-200/60 rounded-xl text-xs space-y-1">
+									<p class="font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+										<ShieldCheck class="h-4 w-4 text-purple-600" />
+										Receptionist Role Access
+									</p>
+									<p class="text-[11px] text-purple-800 dark:text-purple-300">
+										Read-only access to Visas, VFS, and Holidays, plus permission to Approve or Reject Visa applications after Operator Work Complete.
+									</p>
+								</div>
+							{:else}
+								<div class="p-3 bg-purple-500/10 border border-purple-200/60 rounded-xl text-xs space-y-1">
+									<p class="font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+										<ShieldCheck class="h-4 w-4 text-purple-600" />
+										Ops Administrator Full Access
+									</p>
+									<p class="text-[11px] text-purple-800 dark:text-purple-300">
+										Full access across Visas, VFS, Holidays, Deal Cancellation approvals, Operator management, and user administration.
+									</p>
+								</div>
+							{/if}
 						</div>
 					{/if}
 				</div>

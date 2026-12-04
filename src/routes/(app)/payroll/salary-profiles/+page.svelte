@@ -6,7 +6,8 @@
 		getAllStaffUsers,
 		getSalaryProfiles,
 		createSalaryProfile,
-		updateSalaryProfile
+		updateSalaryProfile,
+		updateSalaryProfileStatus
 	} from '$features/payroll/services/payroll-api';
 	import type {
 		UnifiedStaffUser,
@@ -23,6 +24,7 @@
 		CheckCircle2,
 		X,
 		UserCheck,
+		Power,
 		CreditCard,
 		RefreshCw
 	} from 'lucide-svelte';
@@ -34,13 +36,17 @@
 	let profiles = $state<SalaryProfile[]>([]);
 	let staffUsers = $state<UnifiedStaffUser[]>([]);
 	let selectedPortal = $state<string>('all');
+	let selectedStatus = $state<'Active' | 'Inactive' | 'all'>('Active');
 	let searchQuery = $state<string>('');
 
 	// Modals state
 	let showCreateModal = $state(false);
 	let showEditModal = $state(false);
+	let showStatusModal = $state(false);
 
 	let selectedProfile = $state<SalaryProfile | null>(null);
+	let statusRemarks = $state('');
+	let submittingStatus = $state(false);
 
 	const todayStr = new Date().toISOString().slice(0, 10);
 	const isMasterAccountant = $derived(!!$currentUser && hasRole('master_accountant'));
@@ -96,12 +102,14 @@
 		return profiles.filter((p) => {
 			const matchesPortal =
 				selectedPortal === 'all' || (p.portalType || '').toLowerCase() === selectedPortal.toLowerCase();
+			const matchesStatus =
+				selectedStatus === 'all' || (p.status || '').toLowerCase() === selectedStatus.toLowerCase();
 			const matchesSearch =
 				!searchQuery ||
 				(p.employeeName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
 				(p.employeeCode || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
 				(p.employeeEmail || '').toLowerCase().includes(searchQuery.toLowerCase());
-			return matchesPortal && matchesSearch;
+			return matchesPortal && matchesStatus && matchesSearch;
 		});
 	});
 
@@ -211,6 +219,38 @@
 		goto(`/payments/new?tab=salary&profileId=${profile.id}`);
 	}
 
+	function openStatusModal(profile: SalaryProfile) {
+		if (!isMasterAccountant) return;
+		selectedProfile = profile;
+		statusRemarks = '';
+		showStatusModal = true;
+	}
+
+	async function handleStatusSubmit(e: Event) {
+		e.preventDefault();
+		if (!selectedProfile) return;
+		const nextStatus: 'Active' | 'Inactive' = selectedProfile.status === 'Active' ? 'Inactive' : 'Active';
+		submittingStatus = true;
+		error = null;
+		try {
+			await updateSalaryProfileStatus(selectedProfile.id, {
+				status: nextStatus,
+				remarks: statusRemarks.trim() || undefined
+			});
+			showStatusModal = false;
+			successMsg =
+				nextStatus === 'Inactive'
+					? `${selectedProfile.employeeName} deactivated and hidden from staff wallets.`
+					: `${selectedProfile.employeeName} reactivated.`;
+			setTimeout(() => (successMsg = null), 4000);
+			await loadData();
+		} catch (err: any) {
+			error = err?.message || 'Failed to update salary profile status';
+		} finally {
+			submittingStatus = false;
+		}
+	}
+
 	function formatCurrency(val: number, curr = 'BHD') {
 		return `${curr} ${(val || 0).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
 	}
@@ -300,15 +340,26 @@
 			</button>
 		</div>
 
-		<!-- Search Input -->
-		<div class="relative w-full md:w-72">
-			<Search class="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-			<input
-				type="text"
-				bind:value={searchQuery}
-				placeholder="Search employee or code..."
-				class="w-full h-9 pl-9 pr-4 rounded-xl border border-input bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
-			/>
+		<!-- Status & Search -->
+		<div class="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+			<select
+				aria-label="Filter by profile status"
+				bind:value={selectedStatus}
+				class="h-9 px-3 rounded-xl border border-input bg-background text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 w-full sm:w-auto cursor-pointer"
+			>
+				<option value="Active">Active Only</option>
+				<option value="Inactive">Inactive Only</option>
+				<option value="all">All Statuses</option>
+			</select>
+			<div class="relative w-full sm:w-72">
+				<Search class="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+				<input
+					type="text"
+					bind:value={searchQuery}
+					placeholder="Search employee or code..."
+					class="w-full h-9 pl-9 pr-4 rounded-xl border border-input bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+				/>
+			</div>
 		</div>
 	</div>
 
@@ -393,12 +444,29 @@
 											<Edit3 class="h-4 w-4" />
 										</button>
 										<button
-											onclick={() => navigateToPayout(profile)}
-											class="p-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer ml-1"
-											title="Generate Payroll"
+											onclick={() => openStatusModal(profile)}
+											disabled={!isMasterAccountant}
+											class="p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent
+												{profile.status === 'Active'
+													? 'hover:bg-destructive/10 text-muted-foreground hover:text-destructive'
+													: 'hover:bg-emerald-500/10 text-muted-foreground hover:text-emerald-600'}"
+											title={!isMasterAccountant
+												? 'Only Master Accountant has authority to change profile status'
+												: profile.status === 'Active'
+													? 'Deactivate Profile (Hide from Wallets & Accruals)'
+													: 'Reactivate Profile'}
 										>
-											<Send class="h-4 w-4" />
+											<Power class="h-4 w-4" />
 										</button>
+										{#if profile.status === 'Active'}
+											<button
+												onclick={() => navigateToPayout(profile)}
+												class="p-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer ml-1"
+												title="Generate Payroll"
+											>
+												<Send class="h-4 w-4" />
+											</button>
+										{/if}
 									</div>
 								</td>
 							</tr>
@@ -698,6 +766,72 @@
 							<RefreshCw class="h-4 w-4 animate-spin" />
 						{/if}
 						<span>Apply Revision</span>
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+<!-- Modal: Deactivate / Reactivate Profile -->
+{#if showStatusModal && selectedProfile}
+	{@const willDeactivate = selectedProfile.status === 'Active'}
+	<div class="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
+		<div class="bg-card border border-border rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+			<div class="flex items-center justify-between p-5 border-b border-border">
+				<div>
+					<h2 class="text-base font-bold text-foreground">
+						{willDeactivate ? 'Deactivate Salary Profile' : 'Reactivate Salary Profile'}
+					</h2>
+					<p class="text-xs text-muted-foreground mt-0.5">{selectedProfile.employeeName} ({selectedProfile.employeeCode})</p>
+				</div>
+				<button onclick={() => (showStatusModal = false)} class="text-muted-foreground hover:text-foreground cursor-pointer">
+					<X class="h-5 w-5" />
+				</button>
+			</div>
+			<form onsubmit={handleStatusSubmit} class="p-6 space-y-4">
+				<div class="p-3 rounded-xl border text-xs space-y-1 {willDeactivate ? 'bg-amber-500/10 border-amber-500/20 text-foreground' : 'bg-emerald-500/10 border-emerald-500/20 text-foreground'}">
+					{#if willDeactivate}
+						<p>This will mark the profile as <strong>Inactive</strong>, exclude it from future monthly accruals, and hide it from the <strong>Staff Wallets</strong> page while preserving all historical salary payments.</p>
+						{#if (selectedProfile.wallet || 0) !== 0}
+							<p class="font-semibold text-destructive mt-1">
+								Note: Current wallet balance is {formatCurrency(selectedProfile.wallet, selectedProfile.currency)}. Consider settling or adjusting it to 0.000 before/after deactivating.
+							</p>
+						{/if}
+					{:else}
+						<p>This will mark the profile as <strong>Active</strong> again and restore it in <strong>Staff Wallets</strong> and future monthly accruals.</p>
+					{/if}
+				</div>
+
+				<div>
+					<label for="status-remarks-input" class="block text-xs font-semibold text-foreground mb-1">Remarks (Optional)</label>
+					<textarea
+						id="status-remarks-input"
+						bind:value={statusRemarks}
+						rows="2"
+						placeholder={willDeactivate ? 'e.g., Employee resigned / left company' : 'e.g., Rejoined payroll'}
+						class="w-full p-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+					></textarea>
+				</div>
+
+				<div class="flex items-center justify-end gap-3 pt-3 border-t border-border">
+					<button
+						type="button"
+						onclick={() => (showStatusModal = false)}
+						class="h-10 px-4 rounded-xl border border-border text-xs font-bold hover:bg-muted transition-colors cursor-pointer"
+					>
+						Cancel
+					</button>
+					<button
+						type="submit"
+						disabled={submittingStatus}
+						class="h-10 px-5 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2
+							{willDeactivate ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : 'bg-emerald-600 text-white hover:bg-emerald-700'}"
+					>
+						{#if submittingStatus}
+							<RefreshCw class="h-4 w-4 animate-spin" />
+						{/if}
+						<span>{willDeactivate ? 'Deactivate Profile' : 'Reactivate Profile'}</span>
 					</button>
 				</div>
 			</form>

@@ -8,7 +8,7 @@
 	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
-	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed } from '$features/suppliers/api';
+	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument } from '$features/suppliers/api';
 	import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
 	import type { StaffUserResponse } from '$features/staffs/types/staff-types';
 	import type { AccountResponse } from '$features/cash-accounts/types';
@@ -34,7 +34,11 @@
 		X,
 		Lock,
 		CheckCircle2,
-		Unlock
+		Unlock,
+		FileCheck2,
+		Upload,
+		Eye,
+		Download
 	} from 'lucide-svelte';
 	import { currentUser, hasRole } from '$lib/stores/auth';
 	import { toast } from '$lib/stores/toast';
@@ -106,6 +110,31 @@
 	let completionLoading = $state(false);
 	let localOperationClosedOverride = $state<boolean | null>(null);
 	let localDealClosedOverride = $state<boolean | null>(null);
+
+	// Visa Document Upload state (Operations tab)
+	let visaDocumentFile = $state<File | null>(null);
+	let visaDocumentUploading = $state(false);
+	let visaDocumentInput = $state<HTMLInputElement | null>(null);
+
+	async function handleUploadVisaDocument(e: Event) {
+		e.preventDefault();
+		if (!bookingId || !visaDocumentFile || visaDocumentUploading) return;
+		visaDocumentUploading = true;
+		try {
+			const res = await uploadVisaDocument(bookingId, visaDocumentFile);
+			if (sd && res?.visaDocument) {
+				sd.visaDocument = res.visaDocument;
+			}
+			visaDocumentFile = null;
+			if (visaDocumentInput) visaDocumentInput.value = '';
+			toast.success('Visa document uploaded successfully.');
+			await fetchDetail();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to upload visa document.');
+		} finally {
+			visaDocumentUploading = false;
+		}
+	}
 
 	async function handleMarkAsDealClosed() {
 		try {
@@ -349,9 +378,18 @@
 	const canSalesReturn = $derived(isPaymentSuccessful && totalPurchaseReturns > 0 && !isDealClosed);
 
 	// Calculated authoritative profit for the booking
+	const normBookingProcessingStatus = $derived(
+		(sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')
+	);
+	const isDealCancelledBooking = $derived(normBookingProcessingStatus === 'deal cancelled');
+
 	const calculatedProfit = $derived.by(() => {
+		const isVisaService = serviceType === 'visa' || serviceType === 'visas';
+		if (isDealCancelledBooking) {
+			return isVisaService ? (sd?.rejectionFee ?? sd?.profit ?? 0) : 0;
+		}
 		if (sd?.isInhouse) return 0;
-		if (serviceType === 'visa' && (sd?.processingStatus?.toLowerCase() === 'rejected' || sd?.isRejected)) {
+		if (isVisaService && (normBookingProcessingStatus === 'rejected' || sd?.isRejected)) {
 			return sd?.rejectionFee ?? 0;
 		}
 		// If supplier payouts have been settled/approved (including when settled at 0):
@@ -654,8 +692,7 @@
 		} else {
 			payIsWalkIn = false;
 			payWalkInName = '';
-			const rawSupplierId = sp.supplierId ? Number(sp.supplierId) : (sd?.supplierId ? Number(sd.supplierId) : 0);
-			paySupplierId = rawSupplierId || (filteredSuppliersList[0]?.id ? Number(filteredSuppliersList[0].id) : 0);
+			paySupplierId = sp.supplierId ? Number(sp.supplierId) : 0;
 			payMethod = 'supplier_wallet';
 			paySourceId = '';
 		}
@@ -757,10 +794,6 @@
 		} else {
 			payMethod = 'supplier_wallet';
 			paySourceId = '';
-			if (!paySupplierId) {
-				const matchedSupplier = filteredSuppliersList.find((s) => s.id === sd?.supplierId);
-				paySupplierId = matchedSupplier ? sd?.supplierId : (filteredSuppliersList[0]?.id || 0);
-			}
 		}
 	}
 
@@ -1163,8 +1196,7 @@
 		approvingPendingPayment = null;
 		payIsWalkIn = false;
 		payWalkInName = '';
-		const matchedSupplier = filteredSuppliersList.find((s) => s.id === sd?.supplierId);
-		paySupplierId = matchedSupplier ? sd?.supplierId : (filteredSuppliersList[0]?.id || 0);
+		paySupplierId = 0;
 		payAmount = Math.max(0, (sd?.expectedSupplierCost ?? 0) - totalPaid);
 		payMethod = 'supplier_wallet';
 		paySourceId = '';
@@ -1243,6 +1275,7 @@
 		{ id: 'financial',  label: 'Financial',  icon: CreditCard },
 		{ id: 'items',      label: 'Items',       icon: Package },
 		{ id: 'supplier',   label: 'Supplier/Returns', icon: Send },
+		{ id: 'operations', label: 'Operations', icon: FileCheck2 },
 		{ id: 'timeline',   label: 'Timeline',   icon: Clock }
 	];
 </script>
@@ -1541,7 +1574,7 @@
 		<!-- Tab Navigation -->
 		<div class="border-b border-border flex gap-1 overflow-x-auto print:hidden">
 			{#each tabs as tab}
-				{#if tab.id !== 'items' || serviceType === 'flights' || serviceType === 'visa'}
+				{#if (tab.id !== 'items' || serviceType === 'flights' || serviceType === 'visa') && (tab.id !== 'operations' || serviceType === 'visa' || serviceType === 'visas')}
 					{@const IconComp = tab.icon}
 					{@const isTabLocked = tab.id === 'supplier' && !isPaymentSuccessful}
 					<button
@@ -1732,7 +1765,7 @@
 						{ label: 'Payable Sale', value: sd.payableAmount, cls: 'text-foreground' },
 						{ label: 'Expected Cost', value: sd.expectedSupplierCost ?? 0, cls: 'text-muted-foreground' },
 						{ label: 'Markup Margin', value: calculatedProfit, cls: calculatedProfit > 0 ? 'text-emerald-600' : 'text-muted-foreground' },
-						{ label: 'Rejection Fee', value: sd.rejectionFee ?? 0, cls: 'text-red-600' }
+						{ label: isDealCancelledBooking ? 'Cancellation Deduction' : 'Rejection Fee', value: sd.rejectionFee ?? 0, cls: isDealCancelledBooking ? 'text-emerald-600' : 'text-red-600' }
 					] as item}
 						<div class="bg-muted/30 rounded-xl p-4 text-center space-y-1">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">{item.label}</p>
@@ -2201,6 +2234,116 @@
 				</div>
 			</div>
 		{/if}
+
+		<!-- ─── OPERATIONS TAB (VISA DOCUMENT) ───────────────────────────────── -->
+		{:else if activeTab === 'operations' && (serviceType === 'visa' || serviceType === 'visas')}
+			{@const normOpStatus = (sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')}
+			{@const isApprovedStatus = normOpStatus === 'approved'}
+			{@const canUploadVisaDoc = !isDealClosed && isApprovedStatus}
+			<div class="space-y-4">
+				<div class="bg-card border border-border rounded-2xl p-5 space-y-5 shadow-xs">
+					<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
+						<div>
+							<h2 class="text-sm font-bold text-foreground flex items-center gap-2">
+								<FileCheck2 class="h-4 w-4 text-primary" /> Operations &amp; Visa Document
+							</h2>
+							<p class="text-xs text-muted-foreground mt-0.5">
+								Upload, view, or replace the official issued Visa document for this application.
+							</p>
+						</div>
+						<div class="flex items-center gap-2">
+							<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold capitalize {statusClass(sd?.processingStatus || 'pending')}">
+								{(sd?.processingStatus || 'pending').replace(/_/g, ' ')}
+							</span>
+						</div>
+					</div>
+
+					{#if sd?.visaDocument}
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+							<div class="flex items-center gap-3 min-w-0">
+								<div class="p-2.5 rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shrink-0">
+									<CheckCircle2 class="h-4.5 w-4.5" />
+								</div>
+								<div class="min-w-0">
+									<p class="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate">Issued Visa Document Uploaded</p>
+									<p class="text-[11px] text-muted-foreground font-mono truncate">{sd.visaDocument}</p>
+								</div>
+							</div>
+							<div class="flex items-center gap-2 shrink-0">
+								<a
+									href={getSalesPortalFileUrl(sd.visaDocument)}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-primary bg-background hover:bg-muted border border-border transition-colors"
+								>
+									<Eye class="h-3.5 w-3.5" /> View
+								</a>
+								<a
+									href={getSalesPortalFileUrl(sd.visaDocument)}
+									download
+									class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-background hover:bg-muted border border-border transition-colors"
+								>
+									<Download class="h-3.5 w-3.5" /> Download
+								</a>
+							</div>
+						</div>
+					{:else}
+						<div class="flex items-center gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/25">
+							<div class="p-2 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
+								<AlertCircle class="h-4 w-4" />
+							</div>
+							<div>
+								<p class="text-xs font-bold text-amber-900 dark:text-amber-200">No Visa Document Uploaded Yet</p>
+								<p class="text-[11px] text-muted-foreground">
+									Upload the issued visa PDF or image below so it is available in Sales Portal and Operations Portal.
+								</p>
+							</div>
+						</div>
+					{/if}
+
+					{#if canUploadVisaDoc}
+						<form onsubmit={handleUploadVisaDocument} class="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
+							<label for="accounts-visa-doc-input" class="block text-xs font-bold text-foreground">
+								{sd?.visaDocument ? 'Replace Visa Document (PDF / Image)' : 'Upload Visa Document (PDF / Image)'}
+							</label>
+							<div class="flex flex-col sm:flex-row sm:items-center gap-3">
+								<input
+									id="accounts-visa-doc-input"
+									bind:this={visaDocumentInput}
+									type="file"
+									accept=".pdf,image/*"
+									onchange={(e) => {
+										const file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
+										visaDocumentFile = file;
+									}}
+									class="flex-1 text-xs text-muted-foreground file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-background file:text-foreground hover:file:bg-muted cursor-pointer"
+								/>
+								<Button
+									type="submit"
+									disabled={!visaDocumentFile || visaDocumentUploading}
+									class="h-9 rounded-xl bg-primary text-primary-foreground text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+								>
+									<Upload class="h-3.5 w-3.5" />
+									{#if visaDocumentUploading}
+										Uploading...
+									{:else}
+										{sd?.visaDocument ? 'Replace Visa Document' : 'Upload Visa Document'}
+									{/if}
+								</Button>
+							</div>
+						</form>
+					{:else}
+						<div class="flex items-center gap-2 p-3 rounded-xl bg-muted/40 border border-border text-xs text-muted-foreground">
+							<Lock class="h-3.5 w-3.5 shrink-0" />
+							<span>
+								{isDealClosed
+									? 'Deal is closed. Visa document upload/replacement is locked.'
+									: `Visa document upload is only enabled when status is Approved (current status: ${(sd?.processingStatus || 'pending').replace(/_/g, ' ')}).`}
+							</span>
+						</div>
+					{/if}
+				</div>
+			</div>
 
 		<!-- ─── TIMELINE TAB ─────────────────────────────────────────────────── -->
 		{:else if activeTab === 'timeline'}

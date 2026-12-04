@@ -62,6 +62,11 @@ export interface UpdateSalaryProfilePayload {
 	remarks?: string;
 }
 
+export interface UpdateSalaryProfileStatusPayload {
+	status: 'Active' | 'Inactive';
+	remarks?: string;
+}
+
 export interface SalaryPayment {
 	id: number;
 	salaryProfileId: number;

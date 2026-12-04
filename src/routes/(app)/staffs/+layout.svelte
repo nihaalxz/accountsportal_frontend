@@ -8,6 +8,13 @@
 	let { children } = $props();
 
 	let showCreateModal = $state(false);
+	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational'>(
+		$page.url.pathname.includes('/staffs/operational')
+			? 'operational'
+			: $page.url.pathname.includes('/staffs/sales')
+				? 'sales'
+				: 'accounts'
+	);
 
 	const tabs = [
 		{ label: 'Accounts Staff', route: '/staffs/accounts', icon: Wallet },
@@ -85,6 +92,7 @@
 	<!-- Create Staff Modal -->
 	<CreateStaffModal
 		open={showCreateModal}
+		defaultPortal={activeDefaultPortal}
 		onClose={() => (showCreateModal = false)}
 		onCreated={(portal) => staffsStore.loadPortal(portal, true)}
 	/>

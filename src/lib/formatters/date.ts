@@ -60,6 +60,22 @@ export function formatDateOnly(value: string | Date | null | undefined, locale =
 }
 
 /**
+ * Formats a date in dd/mm/yyyy format in Bahrain AST (+03:00).
+ */
+export function formatDateDDMMYYYY(value: string | Date | null | undefined): string {
+	if (!value) return '—';
+	const date = parseDate(value);
+	if (!date) return '—';
+
+	return new Intl.DateTimeFormat('en-GB', {
+		day: '2-digit',
+		month: '2-digit',
+		year: 'numeric',
+		timeZone: BAHRAIN_TIMEZONE
+	}).format(date);
+}
+
+/**
  * Alias for formatDateOnly.
  */
 export const formatDate = formatDateOnly;
@@ -163,4 +179,28 @@ export function getBahrainPresetRanges() {
 		thisWeek: { startDate: mondayStr, endDate: todayStr },
 		thisMonth: { startDate: monthStart, endDate: monthEnd }
 	};
+}
+
+export type StatementDatePreset = 'all' | 'today' | 'this_month' | 'last_30' | 'this_year';
+
+/**
+ * Computes YYYY-MM-DD start/end bounds in Bahrain timezone for statement preset buttons.
+ */
+export function getBahrainDateRangeForPreset(preset: StatementDatePreset): { startDate: string; endDate: string } {
+	const todayStr = getBahrainDateString();
+	if (preset === 'today') {
+		return { startDate: todayStr, endDate: todayStr };
+	}
+	if (preset === 'this_month') {
+		return { startDate: `${todayStr.slice(0, 8)}01`, endDate: todayStr };
+	}
+	if (preset === 'last_30') {
+		const [y = 2026, m = 1, d = 1] = todayStr.split('-').map(Number);
+		const past30 = new Date(Date.UTC(y, m - 1, d - 30));
+		return { startDate: past30.toISOString().slice(0, 10), endDate: todayStr };
+	}
+	if (preset === 'this_year') {
+		return { startDate: `${todayStr.slice(0, 4)}-01-01`, endDate: todayStr };
+	}
+	return { startDate: '', endDate: '' };
 }

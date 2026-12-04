@@ -5,6 +5,7 @@ import type {
 	SalaryRevision,
 	CreateSalaryProfilePayload,
 	UpdateSalaryProfilePayload,
+	UpdateSalaryProfileStatusPayload,
 	SalaryPayment,
 	CreateSalaryPaymentPayload,
 	UpdateSalaryPaymentStatusPayload,
@@ -100,6 +101,18 @@ export async function updateSalaryProfile(
 	signal?: AbortSignal
 ): Promise<SalaryProfile> {
 	return apiFetch<SalaryProfile>(`api/Payroll/profiles/${id}`, {
+		method: 'PUT',
+		body: JSON.stringify(payload),
+		signal
+	});
+}
+
+export async function updateSalaryProfileStatus(
+	id: number,
+	payload: UpdateSalaryProfileStatusPayload,
+	signal?: AbortSignal
+): Promise<SalaryProfile> {
+	return apiFetch<SalaryProfile>(`api/Payroll/profiles/${id}/status`, {
 		method: 'PUT',
 		body: JSON.stringify(payload),
 		signal

@@ -303,3 +303,21 @@ export async function updateBookingOperationClosed(
 		}
 	);
 }
+
+// Upload Visa Document (Operations tab)
+export async function uploadVisaDocument(
+	id: number | string,
+	file: File,
+	signal?: AbortSignal
+): Promise<{ success: boolean; id: number; visaDocument: string }> {
+	const formData = new FormData();
+	formData.append('file', file);
+	return apiFetch<{ success: boolean; id: number; visaDocument: string }>(
+		`/api/sales-entries/visa/${encodeURIComponent(String(id))}/visa-document`,
+		{
+			method: 'POST',
+			body: formData,
+			signal
+		}
+	);
+}

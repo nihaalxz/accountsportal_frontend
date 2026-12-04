@@ -8,6 +8,7 @@
 		if (norm === 'accounts' || norm === 'accountant') return 'Accounts Staff';
 		if (norm === 'salesman' || norm === 'sales') return 'Sales Representative';
 		if (norm === 'admin' || norm === 'operational_admin') return 'Ops Administrator';
+		if (norm === 'receptionist') return 'Receptionist';
 		if (norm === 'operations' || norm === 'operational_staff' || norm === 'staff') return 'Ops Staff';
 		return r;
 	}

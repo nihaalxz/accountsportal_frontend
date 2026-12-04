@@ -23,7 +23,14 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { addToast } from '$lib/stores/toast';
-	import { formatDateOnly, getBahrainDateString, getBahrainPresetRanges } from '$lib/formatters/date';
+	import {
+		formatDateOnly,
+		formatDateDDMMYYYY,
+		getBahrainDateRangeForPreset,
+		getBahrainDateString,
+		parseDate,
+		type StatementDatePreset
+	} from '$lib/formatters/date';
 	import { resolveStatementTransactionType, getStatementTypeBadge } from '$lib/utils/statement-classifier';
 	import {
 		ArrowLeft,
@@ -54,43 +61,18 @@
 	let errorMsg = $state<string | null>(null);
 	let correlationId = $state('');
 
-	// Date filtering & Search state (defaults to 'all' matching Banks)
-	let startDate = $state('');
-	let endDate = $state('');
-	let activePreset = $state<'all' | 'today' | 'this_month' | 'last_30' | 'this_year'>('all');
+	// Date filtering & Search state (defaults to 'today' in Bahrain timezone)
+	const initialRange = getBahrainDateRangeForPreset('today');
+	let startDate = $state(initialRange.startDate);
+	let endDate = $state(initialRange.endDate);
+	let activePreset = $state<StatementDatePreset>('today');
 	let searchQuery = $state('');
 
-	function formatDateForInput(d: Date): string {
-		const year = d.getFullYear();
-		const month = String(d.getMonth() + 1).padStart(2, '0');
-		const day = String(d.getDate()).padStart(2, '0');
-		return `${year}-${month}-${day}`;
-	}
-
-	function applyPreset(preset: 'all' | 'today' | 'this_month' | 'last_30' | 'this_year') {
+	function applyPreset(preset: StatementDatePreset) {
 		activePreset = preset;
-		const now = new Date();
-		if (preset === 'today') {
-			const todayStr = formatDateForInput(now);
-			startDate = todayStr;
-			endDate = todayStr;
-		} else if (preset === 'this_month') {
-			const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-			startDate = formatDateForInput(startOfMonth);
-			endDate = formatDateForInput(now);
-		} else if (preset === 'last_30') {
-			const past30 = new Date();
-			past30.setDate(now.getDate() - 30);
-			startDate = formatDateForInput(past30);
-			endDate = formatDateForInput(now);
-		} else if (preset === 'this_year') {
-			const startOfYear = new Date(now.getFullYear(), 0, 1);
-			startDate = formatDateForInput(startOfYear);
-			endDate = formatDateForInput(now);
-		} else {
-			startDate = '';
-			endDate = '';
-		}
+		const range = getBahrainDateRangeForPreset(preset);
+		startDate = range.startDate;
+		endDate = range.endDate;
 	}
 
 	function resetFilters() {
@@ -102,13 +84,15 @@
 
 	const filteredTransactions = $derived.by(() => {
 		let list = transactions;
-		if (startDate) {
-			const start = new Date(startDate + 'T00:00:00').getTime();
-			list = list.filter((t) => new Date(t.createdAt).getTime() >= start);
-		}
-		if (endDate) {
-			const end = new Date(endDate + 'T23:59:59').getTime();
-			list = list.filter((t) => new Date(t.createdAt).getTime() <= end);
+		if (startDate || endDate) {
+			list = list.filter((t) => {
+				const parsed = parseDate(t.createdAt);
+				if (!parsed) return false;
+				const txDate = getBahrainDateString(parsed);
+				if (startDate && txDate < startDate) return false;
+				if (endDate && txDate > endDate) return false;
+				return true;
+			});
 		}
 		if (searchQuery.trim()) {
 			const q = searchQuery.trim().toLowerCase();
@@ -696,7 +680,7 @@
 									<tr class="hover:bg-muted/10 transition-colors">
 										<td class="p-4 font-mono font-medium text-muted-foreground">{row.t.documentNumber}</td>
 										<td class="p-4 text-muted-foreground">
-											{new Date(row.t.createdAt).toLocaleDateString()}
+											{formatDateDDMMYYYY(row.t.createdAt)}
 										</td>
 										<td class="p-4 font-medium text-foreground">
 											<FormattedNarrative text={row.t.displayNarrative || row.t.displayDescription || row.t.description} />

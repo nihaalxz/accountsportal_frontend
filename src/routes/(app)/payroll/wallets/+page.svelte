@@ -128,7 +128,7 @@
 		error = null;
 		try {
 			const [walletsData, scheduleData] = await Promise.all([
-				getStaffWallets(),
+				getStaffWallets(undefined, 'Active'),
 				getPayrollSchedule().catch(() => null)
 			]);
 			dashboard = walletsData;

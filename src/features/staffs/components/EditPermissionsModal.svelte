@@ -11,6 +11,7 @@
 		onSaved: () => void;
 	}>();
 
+	let role = $state<'Operations' | 'Receptionist' | 'Admin'>('Operations');
 	let permVisas = $state(true);
 	let permVfs = $state(true);
 	let permHolidays = $state(true);
@@ -18,8 +19,16 @@
 	let loading = $state(false);
 	let errorMsg = $state<string | null>(null);
 
+	function normalizeOpsRole(raw?: string | null): 'Operations' | 'Receptionist' | 'Admin' {
+		const norm = (raw || '').trim().toLowerCase();
+		if (norm === 'admin' || norm === 'operational_admin') return 'Admin';
+		if (norm === 'receptionist') return 'Receptionist';
+		return 'Operations';
+	}
+
 	$effect(() => {
 		if (props.user) {
+			role = normalizeOpsRole(props.user.role);
 			const perms = props.user.operationalPermissions || [];
 			permVisas = perms.includes('visas');
 			permVfs = perms.includes('vfs');
@@ -43,19 +52,25 @@
 		loading = true;
 
 		try {
-			const permissions: string[] = [];
-			if (permVisas) permissions.push('visas');
-			if (permVfs) permissions.push('vfs');
-			if (permHolidays) permissions.push('holidays');
+			const permissions: string[] =
+				role === 'Admin'
+					? ['visas', 'vfs', 'holidays', 'manage_users']
+					: role === 'Receptionist'
+						? ['visas', 'vfs', 'holidays']
+						: [
+								...(permVisas ? ['visas'] : []),
+								...(permVfs ? ['vfs'] : []),
+								...(permHolidays ? ['holidays'] : [])
+							];
 
 			await updateOperationalPermissions({
 				name: props.user.name,
 				email: props.user.email,
-				userType: props.user.role || 'Operations',
+				userType: role,
 				permissions
 			});
 
-			toast.success(`Operational permissions updated for ${props.user.name}.`);
+			toast.success(`Operational role & permissions updated for ${props.user.name}.`);
 			handleClose();
 			props.onSaved();
 		} catch (err: any) {
@@ -86,8 +101,8 @@
 						<ShieldCheck class="h-4.5 w-4.5" />
 					</div>
 					<div>
-						<h2 class="text-sm font-bold text-foreground">Edit Operational Permissions</h2>
-						<p class="text-[10px] text-muted-foreground">Manage section access rights</p>
+						<h2 class="text-sm font-bold text-foreground">Edit Operational Role &amp; Permissions</h2>
+						<p class="text-[10px] text-muted-foreground">Manage portal role and section access</p>
 					</div>
 				</div>
 				<button
@@ -119,46 +134,90 @@
 					</div>
 				{/if}
 
-				<!-- Permissions Checkboxes -->
+				<!-- Operational Portal Role -->
 				<div class="space-y-2">
-					<span class="text-xs font-bold text-foreground block"
-						>Role Access Permissions (Operational Services)</span
-					>
-					<div class="space-y-2.5 bg-purple-500/5 p-4 rounded-xl border border-purple-200/60">
+					<span class="text-xs font-bold text-foreground block">Operational Portal Role</span>
+					<div class="grid grid-cols-3 gap-2">
 						<label
-							class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+								{role === 'Operations'
+								? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<input
-								type="checkbox"
-								bind:checked={permVisas}
-								class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-							/>
-							<span>Visa Services</span>
+							<input type="radio" name="editOpsRole" value="Operations" bind:group={role} class="sr-only" />
+							<span class="text-xs">Ops Staff</span>
 						</label>
-
 						<label
-							class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+								{role === 'Receptionist'
+								? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<input
-								type="checkbox"
-								bind:checked={permVfs}
-								class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-							/>
-							<span>VFS Services</span>
+							<input type="radio" name="editOpsRole" value="Receptionist" bind:group={role} class="sr-only" />
+							<span class="text-xs">Receptionist</span>
 						</label>
-
 						<label
-							class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+								{role === 'Admin'
+								? 'border-purple-500 bg-purple-500/10 text-purple-700 font-bold shadow-xs'
+								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<input
-								type="checkbox"
-								bind:checked={permHolidays}
-								class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
-							/>
-							<span>Holiday Packages</span>
+							<input type="radio" name="editOpsRole" value="Admin" bind:group={role} class="sr-only" />
+							<span class="text-xs">Ops Admin</span>
 						</label>
 					</div>
 				</div>
+
+				<!-- Permissions Checkboxes -->
+				{#if role === 'Operations'}
+					<div class="space-y-2">
+						<span class="text-xs font-bold text-foreground block"
+							>Role Access Permissions (Operational Services)</span
+						>
+						<div class="space-y-2.5 bg-purple-500/5 p-4 rounded-xl border border-purple-200/60">
+							<label
+								class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							>
+								<input
+									type="checkbox"
+									bind:checked={permVisas}
+									class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+								/>
+								<span>Visa Services</span>
+							</label>
+
+							<label
+								class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							>
+								<input
+									type="checkbox"
+									bind:checked={permVfs}
+									class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+								/>
+								<span>VFS Services</span>
+							</label>
+
+							<label
+								class="flex items-center gap-2.5 text-xs font-semibold text-foreground cursor-pointer select-none"
+							>
+								<input
+									type="checkbox"
+									bind:checked={permHolidays}
+									class="h-4 w-4 rounded border-border text-purple-600 focus:ring-purple-500"
+								/>
+								<span>Holiday Packages</span>
+							</label>
+						</div>
+					</div>
+				{:else if role === 'Receptionist'}
+					<div class="p-3 bg-purple-500/10 border border-purple-200/60 rounded-xl text-[11px] text-purple-800 dark:text-purple-300">
+						Receptionist gets read-only access to Visas, VFS, and Holidays, plus Visa Approve/Reject decision authority.
+					</div>
+				{:else}
+					<div class="p-3 bg-purple-500/10 border border-purple-200/60 rounded-xl text-[11px] text-purple-800 dark:text-purple-300">
+						Ops Administrator gets full access across all operational modules, Deal Cancellation approvals, and user management.
+					</div>
+				{/if}
 
 				<!-- Actions -->
 				<div class="pt-4 border-t border-border flex items-center justify-end gap-3">
@@ -180,7 +239,7 @@
 							<span>Saving...</span>
 						{:else}
 							<Save class="h-3.5 w-3.5" />
-							<span>Save Permissions</span>
+							<span>Save Changes</span>
 						{/if}
 					</button>
 				</div>

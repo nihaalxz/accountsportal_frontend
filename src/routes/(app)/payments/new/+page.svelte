@@ -280,7 +280,9 @@
 			cashAccounts = (Array.isArray(cashList) ? cashList : (cashList as any)?.items || []).filter((a: any) => a.isActive);
 			bankAccounts = (Array.isArray(bankList) ? bankList : (bankList as any)?.items || []).filter((b: any) => b.isActive);
 			suppliers = Array.isArray(supplierList) ? supplierList : (supplierList as any)?.items || [];
-			salaryProfiles = Array.isArray(salaryProfList) ? salaryProfList : (salaryProfList as any)?.items || [];
+			salaryProfiles = (Array.isArray(salaryProfList) ? salaryProfList : (salaryProfList as any)?.items || []).filter(
+				(p: any) => (p.status || '').toLowerCase() === 'active'
+			);
 			agentsList = Array.isArray(agentsRes) ? agentsRes : (agentsRes as any)?.items || [];
 			headsList = Array.isArray(headsRes) ? headsRes : (headsRes as any)?.items || [];
 
