@@ -8,7 +8,7 @@
 	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
-	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument } from '$features/suppliers/api';
+	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection } from '$features/suppliers/api';
 	import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
 	import type { StaffUserResponse } from '$features/staffs/types/staff-types';
 	import type { AccountResponse } from '$features/cash-accounts/types';
@@ -115,6 +115,53 @@
 	let visaDocumentFile = $state<File | null>(null);
 	let visaDocumentUploading = $state(false);
 	let visaDocumentInput = $state<HTMLInputElement | null>(null);
+
+	// Visa Rejection Settlement state (Operations tab when status is Reject Pending)
+	let rejectDocFile = $state<File | null>(null);
+	let rejectDocInput = $state<HTMLInputElement | null>(null);
+	let rejectFeeVal = $state<number>(0);
+	let rejectPayableVal = $state<number>(0);
+	let rejectReasonVal = $state<string>('');
+	let rejectRefundNoteVal = $state<string>('');
+	let rejectFinalizing = $state(false);
+	let rejectFormSeedKey = $state<string>('');
+
+	async function handleFinalizeVisaRejection(e: Event) {
+		e.preventDefault();
+		if (!bookingId || rejectFinalizing) return;
+		const parsedFee = Number(rejectFeeVal ?? 0);
+		const parsedPayable = Number(rejectPayableVal ?? 0);
+		if (Number.isNaN(parsedFee) || parsedFee < 0) {
+			toast.error('Rejection fee cannot be negative.');
+			return;
+		}
+		if (Number.isNaN(parsedPayable) || parsedPayable < 0) {
+			toast.error('Visa payable amount cannot be negative.');
+			return;
+		}
+		rejectFinalizing = true;
+		try {
+			const fd = new FormData();
+			if (rejectDocFile) {
+				fd.append('rejectionDocument', rejectDocFile);
+			}
+			fd.append('rejectionFee', parsedFee.toString());
+			fd.append('payableAmount', parsedPayable.toString());
+			fd.append('descNote', rejectReasonVal.trim() || sd?.rejectionNote || 'Rejected by operational staff');
+			if (rejectRefundNoteVal.trim()) {
+				fd.append('refundNote', rejectRefundNoteVal.trim());
+			}
+			await finalizeVisaRejection(bookingId, fd);
+			rejectDocFile = null;
+			if (rejectDocInput) rejectDocInput.value = '';
+			toast.success('Visa rejection settled and finalized.');
+			await fetchDetail();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to finalize visa rejection.');
+		} finally {
+			rejectFinalizing = false;
+		}
+	}
 
 	async function handleUploadVisaDocument(e: Event) {
 		e.preventDefault();
@@ -382,6 +429,25 @@
 		(sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')
 	);
 	const isDealCancelledBooking = $derived(normBookingProcessingStatus === 'deal cancelled');
+
+	$effect(() => {
+		const isVisa = serviceType === 'visa' || serviceType === 'visas';
+		const seedKey = `${bookingId}:${sd?.id ?? ''}:${sd?.processingStatus ?? ''}:${sd?.payableAmount ?? ''}`;
+		if (isVisa && sd && seedKey !== rejectFormSeedKey) {
+			rejectFormSeedKey = seedKey;
+			rejectPayableVal = Number(sd.payableAmount ?? 0);
+			rejectFeeVal = Number(sd.rejectionFee ?? 0);
+			rejectReasonVal = sd.rejectionNote ?? '';
+			rejectRefundNoteVal = sd.refundNote ?? '';
+			rejectDocFile = null;
+			if (rejectDocInput) rejectDocInput.value = '';
+		}
+	});
+
+	const rejectPreviewGovtFeesPaid = $derived(Math.max(0, totalPaid));
+	const rejectPreviewBalanceCredit = $derived(
+		Math.max(0, (Number(rejectPayableVal) || 0) - rejectPreviewGovtFeesPaid - (Number(rejectFeeVal) || 0))
+	);
 
 	const calculatedProfit = $derived.by(() => {
 		const isVisaService = serviceType === 'visa' || serviceType === 'visas';
@@ -1586,6 +1652,9 @@
 					>
 						<IconComp class="h-3.5 w-3.5" />
 						<span>{tab.label}</span>
+						{#if tab.id === 'operations' && (serviceType === 'visa' || serviceType === 'visas') && normBookingProcessingStatus === 'reject pending'}
+							<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-600 text-white">Action</span>
+						{/if}
 						{#if isTabLocked}
 							<Lock class="h-3 w-3 text-amber-500 ml-0.5" />
 						{/if}
@@ -2235,12 +2304,199 @@
 			</div>
 		{/if}
 
-		<!-- ─── OPERATIONS TAB (VISA DOCUMENT) ───────────────────────────────── -->
+		<!-- ─── OPERATIONS TAB (VISA REJECTION & VISA DOCUMENT) ─────────────── -->
 		{:else if activeTab === 'operations' && (serviceType === 'visa' || serviceType === 'visas')}
 			{@const normOpStatus = (sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')}
 			{@const isApprovedStatus = normOpStatus === 'approved'}
+			{@const isRejectPendingStatus = normOpStatus === 'reject pending'}
+			{@const isRejectedStatus = normOpStatus === 'rejected'}
 			{@const canUploadVisaDoc = !isDealClosed && isApprovedStatus}
 			<div class="space-y-4">
+				{#if isRejectPendingStatus}
+					<div class="bg-card border-2 border-red-500/30 rounded-2xl p-5 space-y-5 shadow-xs">
+						<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
+							<div>
+								<h2 class="text-sm font-bold text-foreground flex items-center gap-2">
+									<AlertCircle class="h-4 w-4 text-red-600" /> Finalize Visa Rejection Settlement
+								</h2>
+								<p class="text-xs text-muted-foreground mt-0.5">
+									Receptionist marked this application as <strong>Reject Pending</strong>. Upload the rejection letter, adjust payable amount/rejection fee, and confirm final rejection.
+								</p>
+							</div>
+							<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold capitalize {statusClass(sd?.processingStatus || 'reject_pending')}">
+								Reject Pending
+							</span>
+						</div>
+
+						{#if isDealClosed}
+							<div class="flex items-center gap-2 p-3 rounded-xl bg-muted/40 border border-border text-xs text-muted-foreground">
+								<Lock class="h-3.5 w-3.5 shrink-0" />
+								<span>Deal is closed. Rejection settlement is locked until unlocked by Master Accountant.</span>
+							</div>
+						{:else}
+							<form onsubmit={handleFinalizeVisaRejection} class="space-y-4">
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+									<div class="space-y-1.5 md:col-span-2">
+										<label for="accounts-reject-doc-input" class="block text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+											Upload Rejection Letter (PDF / Image)
+										</label>
+										<input
+											id="accounts-reject-doc-input"
+											bind:this={rejectDocInput}
+											type="file"
+											accept=".pdf,image/*"
+											onchange={(e) => {
+												const file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
+												rejectDocFile = file;
+											}}
+											class="w-full text-xs text-muted-foreground file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-background file:text-foreground hover:file:bg-muted cursor-pointer"
+										/>
+									</div>
+
+									<div class="space-y-1.5">
+										<label for="accounts-reject-fee-input" class="block text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+											Rejection Fee (BHD)
+										</label>
+										<Input
+											id="accounts-reject-fee-input"
+											type="number"
+											min="0"
+											step="0.001"
+											bind:value={rejectFeeVal}
+											class="h-9 text-xs font-mono"
+										/>
+									</div>
+
+									<div class="space-y-1.5">
+										<label for="accounts-reject-payable-input" class="block text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+											Visa Payable Amount (BHD)
+										</label>
+										<Input
+											id="accounts-reject-payable-input"
+											type="number"
+											min="0"
+											step="0.001"
+											bind:value={rejectPayableVal}
+											class="h-9 text-xs font-mono"
+										/>
+									</div>
+
+									<div class="space-y-1.5 md:col-span-2">
+										<label for="accounts-reject-reason-input" class="block text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+											Rejection Reason
+										</label>
+										<textarea
+											id="accounts-reject-reason-input"
+											bind:value={rejectReasonVal}
+											rows="2"
+											placeholder="Official rejection reason"
+											class="w-full px-3 py-2 text-xs border border-border rounded-xl bg-background text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary/20 focus:border-primary"
+										></textarea>
+									</div>
+
+									<div class="space-y-1.5 md:col-span-2">
+										<label for="accounts-reject-refund-note-input" class="block text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+											Refund Note for Accounts
+										</label>
+										<textarea
+											id="accounts-reject-refund-note-input"
+											bind:value={rejectRefundNoteVal}
+											rows="2"
+											placeholder="Refund instructions..."
+											class="w-full px-3 py-2 text-xs border border-border rounded-xl bg-background text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary/20 focus:border-primary"
+										></textarea>
+									</div>
+								</div>
+
+								<!-- Financial Rejection Preview Card -->
+								<div class="p-4 bg-muted/20 border border-border rounded-xl space-y-2 text-xs">
+									<div class="flex items-center justify-between border-b border-border/60 pb-2">
+										<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Financial Rejection Preview</span>
+										<span class="text-[11px] px-2.5 py-0.5 rounded font-mono font-bold bg-sky-100 text-sky-800 dark:bg-sky-950/40 dark:text-sky-300">
+											{isAgent ? 'Agent Wallet Credit' : 'Head Balance Credit'}
+										</span>
+									</div>
+									<div class="space-y-1.5 text-muted-foreground font-medium">
+										<div class="flex justify-between">
+											<span>Visa Payable Amount:</span>
+											<span class="font-bold text-foreground font-mono"><MoneyDisplay amount={Number(rejectPayableVal) || 0} /></span>
+										</div>
+										<div class="flex justify-between">
+											<span>Government/Supplier Fees Paid:</span>
+											<span class="font-bold text-foreground font-mono"><MoneyDisplay amount={rejectPreviewGovtFeesPaid} /></span>
+										</div>
+										<div class="flex justify-between">
+											<span>Rejection Fee (Agency Retained):</span>
+											<span class="font-bold text-foreground font-mono"><MoneyDisplay amount={Number(rejectFeeVal) || 0} /></span>
+										</div>
+										<div class="border-t border-border/80 pt-2 flex justify-between font-bold text-sm text-emerald-600 dark:text-emerald-400">
+											<span>Balance Adjustment to {isAgent ? 'Agent' : 'Head'}:</span>
+											<span class="font-mono">+<MoneyDisplay amount={rejectPreviewBalanceCredit} /></span>
+										</div>
+									</div>
+								</div>
+
+								<div class="flex justify-end">
+									<Button
+										type="submit"
+										disabled={rejectFinalizing}
+										class="h-9 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+									>
+										<Check class="h-3.5 w-3.5" />
+										{rejectFinalizing ? 'Finalizing Rejection...' : 'Confirm Rejection'}
+									</Button>
+								</div>
+							</form>
+						{/if}
+					</div>
+				{:else if isRejectedStatus}
+					<div class="bg-card border border-red-500/25 rounded-2xl p-5 space-y-4 shadow-xs">
+						<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+							<h2 class="text-sm font-bold text-foreground flex items-center gap-2">
+								<AlertCircle class="h-4 w-4 text-red-600" /> Finalized Rejection Summary
+							</h2>
+							<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold capitalize {statusClass('rejected')}">
+								Rejected
+							</span>
+						</div>
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+							<div class="p-3 rounded-xl bg-muted/20 border border-border">
+								<p class="text-[10px] font-bold uppercase text-muted-foreground">Rejection Reason</p>
+								<p class="mt-1 text-foreground whitespace-pre-wrap">{sd?.rejectionNote || '—'}</p>
+							</div>
+							<div class="p-3 rounded-xl bg-muted/20 border border-border">
+								<p class="text-[10px] font-bold uppercase text-muted-foreground">Refund Note</p>
+								<p class="mt-1 text-foreground whitespace-pre-wrap">{sd?.refundNote || '—'}</p>
+							</div>
+						</div>
+						{#if sd?.rejectionDocument}
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-red-500/5 border border-red-500/20">
+								<div class="min-w-0">
+									<p class="text-xs font-bold text-foreground">Rejection Letter</p>
+									<p class="text-[11px] text-muted-foreground font-mono truncate">{sd.rejectionDocument}</p>
+								</div>
+								<div class="flex items-center gap-2 shrink-0">
+									<a
+										href={getSalesPortalFileUrl(sd.rejectionDocument)}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-primary bg-background hover:bg-muted border border-border transition-colors"
+									>
+										<Eye class="h-3.5 w-3.5" /> View
+									</a>
+									<a
+										href={getSalesPortalFileUrl(sd.rejectionDocument)}
+										download
+										class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 dark:text-red-300 bg-background hover:bg-muted border border-border transition-colors"
+									>
+										<Download class="h-3.5 w-3.5" /> Download
+									</a>
+								</div>
+							</div>
+						{/if}
+					</div>
+				{/if}
+
 				<div class="bg-card border border-border rounded-2xl p-5 space-y-5 shadow-xs">
 					<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
 						<div>

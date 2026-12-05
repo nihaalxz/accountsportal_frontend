@@ -321,3 +321,27 @@ export async function uploadVisaDocument(
 		}
 	);
 }
+
+// Finalize Visa Rejection Settlement (Operations tab when status is Reject Pending)
+export async function finalizeVisaRejection(
+	id: number | string,
+	formData: FormData,
+	signal?: AbortSignal
+): Promise<{
+	success: boolean;
+	visaId: number;
+	status: string;
+	payableAmount: number;
+	governmentFeesPaid: number;
+	rejectionFee: number;
+	balanceAdjustment: number;
+}> {
+	return apiFetch(
+		`/api/sales-entries/visa/${encodeURIComponent(String(id))}/finalize-rejection`,
+		{
+			method: 'POST',
+			body: formData,
+			signal
+		}
+	);
+}
