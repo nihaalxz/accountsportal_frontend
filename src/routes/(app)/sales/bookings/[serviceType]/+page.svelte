@@ -64,6 +64,43 @@
 		createdAt: { label: 'Date Logged', visible: true }
 	});
 
+	const PROCESSING_STATUS_FILTER_TYPES = new Set(['visa', 'visas', 'vfs', 'holiday', 'holidays']);
+	const usesProcessingStatusFilter = $derived(PROCESSING_STATUS_FILTER_TYPES.has(serviceType.toLowerCase()));
+
+	const statusFilterOptions = $derived.by(() => {
+		const t = serviceType.toLowerCase();
+		if (t === 'visa' || t === 'visas') {
+			return [
+				{ value: 'all', label: 'All Processing Statuses' },
+				{ value: 'pending', label: 'Pending' },
+				{ value: 'under_review', label: 'Under Review' },
+				{ value: 'operator_work_complete', label: 'Operator Work Complete' },
+				{ value: 'approved', label: 'Approved' },
+				{ value: 'completed', label: 'Completed' },
+				{ value: 'reject_pending', label: 'Reject Pending' },
+				{ value: 'rejected', label: 'Rejected' },
+				{ value: 'deal_cancelled', label: 'Deal Cancelled' },
+				{ value: 'cancelled', label: 'Cancelled' }
+			];
+		}
+		if (t === 'vfs' || t === 'holiday' || t === 'holidays') {
+			return [
+				{ value: 'all', label: 'All Processing Statuses' },
+				{ value: 'pending', label: 'Pending' },
+				{ value: 'under_review', label: 'Under Review' },
+				{ value: 'completed', label: 'Completed' },
+				{ value: 'deal_cancelled', label: 'Deal Cancelled' },
+				{ value: 'cancelled', label: 'Cancelled' }
+			];
+		}
+		return [
+			{ value: 'all', label: 'All Payment Statuses' },
+			{ value: 'paid', label: 'Paid' },
+			{ value: 'pending', label: 'Pending' },
+			{ value: 'failed', label: 'Failed' }
+		];
+	});
+
 	let searchTimeout: any;
 
 	function handleSearchInput(val: string) {
@@ -132,6 +169,7 @@
 				if (urlSearch && searchVal !== urlSearch) {
 					searchVal = urlSearch;
 				}
+				statusFilter = 'all';
 				currentPage = 1;
 				fetchBookings();
 			});
@@ -218,7 +256,11 @@
 
 	function handlePrint() {
 		const type = serviceType === 'holiday' ? 'holiday' : serviceType === 'flights' ? 'flight' : serviceType === 'hotels' ? 'hotel' : serviceType === 'transportation' ? 'transport' : serviceType;
-		previewDocument('list', type, { searchTerm: searchVal, paymentStatus: statusFilter });
+		const statusParamKey = usesProcessingStatusFilter ? 'processingStatus' : 'paymentStatus';
+		previewDocument('list', type, {
+			searchTerm: searchVal,
+			...(statusFilter !== 'all' ? { [statusParamKey]: statusFilter } : {})
+		});
 		toast.info('Generating print document...');
 	}
 
@@ -246,8 +288,8 @@
 	const PROCESSING_STATUS_GROUPS: Array<[ProcessingStatusTone, string[]]> = [
 		['emerald', ['paid', 'approved', 'completed', 'success', 'active', 'confirmed', 'issued', 'verified', 'delivered', 'closed', 'deal_closed']],
 		['sky', ['processing', 'in_progress', 'submitted', 'under_review', 'documents_resubmitted', 'operator_work_complete']],
-		['amber', ['pending', 'partial', 'draft', 'awaiting', 'on_hold', 'document_update_requested', 'documents_required']],
-		['rose', ['cancelled', 'canceled', 'failed', 'rejected', 'declined', 'overdue']],
+		['amber', ['pending', 'partial', 'draft', 'awaiting', 'on_hold', 'reject_pending', 'document_update_requested', 'documents_required']],
+		['rose', ['cancelled', 'canceled', 'deal_cancelled', 'failed', 'rejected', 'declined', 'overdue']],
 		['purple', ['refunded', 'returned']]
 	];
 
@@ -312,14 +354,14 @@
 
 			<!-- Status Filter -->
 			<select
+				aria-label={usesProcessingStatusFilter ? 'Filter by processing status' : 'Filter by payment status'}
 				bind:value={statusFilter}
-				onchange={fetchBookings}
-				class="text-xs p-2 border border-border rounded-xl bg-background text-foreground w-full md:w-44 focus:outline-none"
+				onchange={() => { currentPage = 1; fetchBookings(); }}
+				class="text-xs p-2 border border-border rounded-xl bg-background text-foreground w-full md:w-52 focus:outline-none"
 			>
-				<option value="all">All Payment Statuses</option>
-				<option value="paid">Paid</option>
-				<option value="pending">Pending</option>
-				<option value="failed">Failed</option>
+				{#each statusFilterOptions as opt}
+					<option value={opt.value}>{opt.label}</option>
+				{/each}
 			</select>
 
 			<!-- Column Chooser Trigger -->
