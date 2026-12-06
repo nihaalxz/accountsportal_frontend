@@ -266,6 +266,42 @@ export async function getSupplierStatement(
 	});
 }
 
+export async function getAllSupplierStatement(
+	supplierId: number,
+	options: { startDate?: string; endDate?: string; batchSize?: number } = {},
+	signal?: AbortSignal
+): Promise<TransactionResponse[]> {
+	const batchSize = options.batchSize ?? 1000;
+	const all: TransactionResponse[] = [];
+	const seenIds = new Set<number>();
+	let currentPage = 1;
+
+	while (true) {
+		const batch = await getSupplierStatement(
+			supplierId,
+			{
+				startDate: options.startDate,
+				endDate: options.endDate,
+				page: currentPage,
+				pageSize: batchSize
+			},
+			signal
+		);
+
+		for (const item of batch) {
+			if (!seenIds.has(item.id)) {
+				seenIds.add(item.id);
+				all.push(item);
+			}
+		}
+
+		if (batch.length < batchSize) break;
+		currentPage += 1;
+	}
+
+	return all;
+}
+
 // Reconciliation summary
 export async function getGlReconciliation(
 	signal?: AbortSignal

@@ -16,7 +16,7 @@
 	import { previewDocument } from '$lib/utils/preview-document';
 	import {
 		getSuppliers,
-		getSupplierStatement,
+		getAllSupplierStatement,
 		getSupplierPayments,
 		getPurchaseReturns
 	} from '$features/suppliers/api';
@@ -82,7 +82,7 @@
 		try {
 			const [suppliersList, statementData, paymentsData, returnsData] = await Promise.all([
 				getSuppliers(),
-				getSupplierStatement(supplierId, { page: 1, pageSize: 1000 }),
+				getAllSupplierStatement(supplierId),
 				getSupplierPayments({ supplierId }).catch(() => []),
 				getPurchaseReturns({ supplierId }).catch(() => [])
 			]);
@@ -140,10 +140,19 @@
 		});
 	});
 
-	const totalPages = $derived(Math.ceil(filteredTransactions.length / pageSize) || 1);
+	const totalPages = $derived(
+		pageSize <= 0 ? 1 : Math.ceil(filteredTransactions.length / pageSize) || 1
+	);
 	const paginatedTransactions = $derived.by(() => {
+		if (pageSize <= 0) return filteredTransactions;
 		const start = (currentPage - 1) * pageSize;
 		return filteredTransactions.slice(start, start + pageSize);
+	});
+
+	$effect(() => {
+		if (currentPage > totalPages) {
+			currentPage = totalPages;
+		}
 	});
 
 	// Calculated metrics
@@ -684,7 +693,8 @@
 											<option value={100}>100</option>
 											<option value={200}>200</option>
 											<option value={500}>500</option>
-											<option value={1000}>1000 (All)</option>
+											<option value={1000}>1000</option>
+											<option value={0}>All ({filteredTransactions.length})</option>
 										</select>
 									</div>
 									<div class="flex items-center gap-2">
