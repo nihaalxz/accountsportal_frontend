@@ -2,6 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
+	import { hasRole } from '$lib/stores/auth';
 	import { apiFetch } from '$lib/api/api-client';
 	import { ReceiptRealtimeController } from '$lib/realtime/receipt-realtime-controller';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
@@ -587,11 +588,11 @@
 											<Printer class="h-4 w-4" />
 										</button>
 										<a
-											href={`/sales/receipts/${row.id}`}
+											href={row.source === 'Accounts' && row.accountsReceiptId ? `/sales/receipts/ARCPT-${row.accountsReceiptId}` : `/sales/receipts/${row.id}`}
 											class="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer inline-block"
-											title={row.source !== 'Accounts' && row.status?.toLowerCase() === 'pending' ? 'Review & Approve Receipt' : 'Inspect details'}
+											title={row.status?.toLowerCase() === 'pending' && (row.source === 'Accounts' ? hasRole('master_accountant') : hasRole('accountant')) ? 'Review & Approve Receipt' : 'Inspect details'}
 										>
-											{#if row.source !== 'Accounts' && row.status?.toLowerCase() === 'pending'}
+											{#if row.status?.toLowerCase() === 'pending' && (row.source === 'Accounts' ? hasRole('master_accountant') : hasRole('accountant'))}
 												<span class="px-1.5 py-0.5 text-[9px] font-bold bg-amber-500 text-white rounded">Review</span>
 											{:else}
 												<Eye class="h-4.5 w-4.5" />
@@ -745,6 +746,7 @@
 					</thead>
 					<tbody class="divide-y divide-border/60">
 						{#each accountsReceiptsData.items as row}
+							{@const accStatus = (row.status || 'posted').toLowerCase()}
 							<tr class="hover:bg-muted/10 transition-colors">
 								<td class="p-4 font-mono font-bold text-foreground">
 									<button
@@ -785,8 +787,8 @@
 									<MoneyDisplay amount={row.amount} />
 								</td>
 								<td class="p-4 text-center">
-									<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-										Posted
+									<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold capitalize {accStatus === 'success' || accStatus === 'posted' || accStatus === 'approved' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : accStatus === 'rejected' || accStatus === 'failed' ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">
+										{accStatus === 'success' ? 'Approved' : accStatus}
 									</span>
 								</td>
 								<td class="p-4 font-mono text-muted-foreground">
@@ -802,14 +804,24 @@
 										>
 											<Printer class="h-4 w-4" />
 										</button>
-										<button
-											type="button"
-											onclick={() => selectedAccountsReceipt = row}
-											class="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer inline-block"
-											title="Inspect receipt voucher"
-										>
-											<Eye class="h-4.5 w-4.5" />
-										</button>
+										{#if (row.status || '').toLowerCase() === 'pending' && hasRole('master_accountant')}
+											<a
+												href={`/sales/receipts/ARCPT-${row.id}`}
+												class="px-2 py-1 text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white rounded-lg transition-colors cursor-pointer inline-flex items-center"
+												title="Review & Approve/Reject Receipt"
+											>
+												Review
+											</a>
+										{:else}
+											<button
+												type="button"
+												onclick={() => selectedAccountsReceipt = row}
+												class="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer inline-block"
+												title="Inspect receipt voucher"
+											>
+												<Eye class="h-4.5 w-4.5" />
+											</button>
+										{/if}
 									</div>
 								</td>
 							</tr>
@@ -950,14 +962,33 @@
 					</div>
 					<div class="text-right">
 						<span>Posting Status: </span>
-						<span class="font-bold text-emerald-600 capitalize">
-							{selectedAccountsReceipt.status || 'Posted'}
+						<span class="font-bold capitalize {(selectedAccountsReceipt.status || '').toLowerCase() === 'pending' ? 'text-amber-600' : (selectedAccountsReceipt.status || '').toLowerCase() === 'rejected' || (selectedAccountsReceipt.status || '').toLowerCase() === 'failed' ? 'text-rose-600' : 'text-emerald-600'}">
+							{(selectedAccountsReceipt.status || 'Posted').toLowerCase() === 'success' ? 'Approved' : (selectedAccountsReceipt.status || 'Posted')}
 						</span>
 					</div>
 				</div>
+				{#if selectedAccountsReceipt.failureReason}
+					<div class="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-700">
+						<strong>Note / Reason:</strong> {selectedAccountsReceipt.failureReason}
+					</div>
+				{/if}
 			</div>
 
 			<div class="flex items-center justify-end gap-2 pt-3 border-t border-border">
+				{#if (selectedAccountsReceipt.status || '').toLowerCase() === 'pending' && hasRole('master_accountant')}
+					<Button
+						variant="default"
+						size="sm"
+						class="rounded-xl cursor-pointer bg-amber-500 hover:bg-amber-600 text-white"
+						onclick={() => {
+							const id = selectedAccountsReceipt.id;
+							selectedAccountsReceipt = null;
+							goto(`/sales/receipts/ARCPT-${id}`);
+						}}
+					>
+						Review & Approve/Reject
+					</Button>
+				{/if}
 				<Button
 					variant="outline"
 					size="sm"

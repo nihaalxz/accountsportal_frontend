@@ -12,6 +12,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import type { AccountResponse } from '$features/cash-accounts/types';
+	import { getBanks } from '$features/bank-accounts/api';
+	import type { BankResponse } from '$features/bank-accounts/types';
 	import {
 		ArrowLeft,
 		FileText,
@@ -19,7 +21,9 @@
 		CreditCard,
 		X,
 		AlertCircle,
-		Printer
+		Printer,
+		Coins,
+		Landmark
 	} from 'lucide-svelte';
 	import { getSalesPortalFileUrl } from '$lib/config';
 	import { Input } from '$lib/components/ui/input';
@@ -35,7 +39,10 @@
 	let error = $state<string | null>(null);
 
 	let cashAccounts = $state<AccountResponse[]>([]);
+	let bankAccounts = $state<BankResponse[]>([]);
+	let destinationMode = $state<'cash' | 'bank'>('cash');
 	let selectedCashAccountIdVal = $state('');
+	let selectedBankIdVal = $state('');
 
 	let realtimeController: ReceiptRealtimeController | null = null;
 
@@ -76,12 +83,16 @@
 		return type;
 	}
 
-	async function loadCashAccounts() {
+	async function loadDestinationAccounts() {
 		try {
-			const res = await getAccounts();
-			cashAccounts = res.filter((a) => a.type.toLowerCase() === 'cash' && a.isActive);
+			const [cashRes, bankRes] = await Promise.all([
+				getAccounts().catch(() => []),
+				getBanks().catch(() => [])
+			]);
+			cashAccounts = cashRes.filter((a) => a.type.toLowerCase() === 'cash' && a.isActive);
+			bankAccounts = bankRes.filter((b) => b.isActive);
 		} catch (err) {
-			console.error('Failed to load cash accounts', err);
+			console.error('Failed to load destination accounts', err);
 		}
 	}
 
@@ -94,9 +105,20 @@
 		error = null;
 		try {
 			receiptDetail = await apiFetch<any>(`api/sales-entries/receipts/${encodeURIComponent(receiptParam.trim())}`);
-			const isCash = receiptDetail?.paymentMode?.toLowerCase() === 'cash';
-			if (isCash) {
-				await loadCashAccounts();
+			await loadDestinationAccounts();
+			if (receiptDetail) {
+				if (receiptDetail.destinationAccountId) {
+					destinationMode = 'cash';
+					selectedCashAccountIdVal = String(receiptDetail.destinationAccountId);
+					selectedBankIdVal = '';
+				} else if (receiptDetail.bankId) {
+					destinationMode = 'bank';
+					selectedBankIdVal = String(receiptDetail.bankId);
+					selectedCashAccountIdVal = '';
+				} else {
+					const pm = (receiptDetail.paymentMode || receiptDetail.paymentMethod || '').toLowerCase().trim();
+					destinationMode = pm === 'cash' ? 'cash' : 'bank';
+				}
 			}
 		} catch (err: any) {
 			error = err?.message || 'Failed to load receipt details.';
@@ -105,6 +127,16 @@
 			loading = false;
 		}
 	}
+
+	const isAccountsCreatedReceipt = $derived(receiptDetail?.source === 'Accounts');
+
+	const canApproveOrReject = $derived.by(() => {
+		if (!receiptDetail || receiptDetail.status?.toLowerCase() !== 'pending') return false;
+		if (isAccountsCreatedReceipt) {
+			return hasRole('master_accountant');
+		}
+		return hasRole('accountant');
+	});
 
 	const isOnlinePayment = $derived.by(() => {
 		if (!receiptDetail) return false;
@@ -125,24 +157,18 @@
 		if (actionLoading || !receiptDetail) return;
 
 		targetStatusToApply = newStatus;
-		const pm = (
-			receiptDetail.paymentMode ||
-			receiptDetail.paymentMethod ||
-			receiptDetail.payment_mode ||
-			receiptDetail.payment_method ||
-			''
-		)
-			.toLowerCase()
-			.trim();
-		const isCash = pm === 'cash';
 
 		if (newStatus === 'success') {
-			if (isCash && !selectedCashAccountIdVal) {
-				toast.warning('Please select a destination cash account before approving.');
+			if (destinationMode === 'cash' && !selectedCashAccountIdVal) {
+				toast.warning('Please select a destination Cash Account before approving.');
+				return;
+			}
+			if (destinationMode === 'bank' && !selectedBankIdVal) {
+				toast.warning('Please select a Receiving Bank Account before approving.');
 				return;
 			}
 
-			if (isOnlinePayment) {
+			if (destinationMode === 'bank' || isOnlinePayment) {
 				onlineReferenceIdVal =
 					receiptDetail.paymentReference ||
 					receiptDetail.paymentReferenceId ||
@@ -158,12 +184,12 @@
 
 		if (newStatus === 'success') {
 			confirmTitle = 'Approve Payment Receipt';
-			confirmMessage = `Are you sure you want to approve Receipt ${docRef}? This will confirm the collection and apply financial postings.`;
+			confirmMessage = `Are you sure you want to approve Receipt ${docRef}? This will credit the selected Cash/Bank account and apply financial postings.`;
 			confirmActionLabel = 'Approve Payment';
 			confirmIsDestructive = false;
 		} else {
 			confirmTitle = 'Reject Payment Receipt';
-			confirmMessage = `Are you sure you want to reject Receipt ${docRef}? This will mark the payment receipt status as Failed.`;
+			confirmMessage = `Are you sure you want to reject Receipt ${docRef}? No cash or bank balances will be credited.`;
 			confirmActionLabel = 'Reject Payment';
 			confirmIsDestructive = true;
 		}
@@ -177,22 +203,32 @@
 		refIdModalError = null;
 
 		try {
-			const cashAccountId = selectedCashAccountIdVal
-				? parseInt(selectedCashAccountIdVal)
-				: null;
-			const endpoint = `api/sales-entries/receipts/${receiptId}/payment-status`;
+			const cashAccountId =
+				statusToApply === 'success' && destinationMode === 'cash' && selectedCashAccountIdVal
+					? parseInt(selectedCashAccountIdVal, 10)
+					: null;
+			const bankId =
+				statusToApply === 'success' && destinationMode === 'bank' && selectedBankIdVal
+					? parseInt(selectedBankIdVal, 10)
+					: null;
+
+			const endpoint =
+				isAccountsCreatedReceipt && (receiptDetail.accountsReceiptId || receiptDetail.id)
+					? `api/sales-entries/accounts-receipts/${receiptDetail.accountsReceiptId || receiptDetail.id}/payment-status`
+					: `api/sales-entries/receipts/${receiptId}/payment-status`;
 
 			await apiFetch<any>(endpoint, {
 				method: 'POST',
 				body: JSON.stringify({
 					status: statusToApply,
-					cashAccountId: cashAccountId,
+					cashAccountId,
+					bankId,
 					referenceId: refId || null
 				})
 			});
 			toast.success(
 				statusToApply === 'success'
-					? 'Payment receipt approved successfully.'
+					? 'Payment receipt approved and credited to destination account.'
 					: 'Payment receipt rejected.'
 			);
 			showReferenceIdModal = false;
@@ -408,46 +444,99 @@
 					</div>
 				</div>
 
-				<!-- Destination Cash Account Selector (only when pending & cash payment mode & normal_accountant) -->
-				{#if receiptDetail.status?.toLowerCase() === 'pending' && receiptDetail.paymentMode?.toLowerCase() === 'cash' && hasRole('normal_accountant')}
-					<div class="flex flex-col gap-1.5 pt-4 border-t border-border/40 text-xs">
-						<label for="cashAccountId" class="font-semibold text-muted-foreground"
-							>Destination Cash Account</label
-						>
-						<select
-							id="cashAccountId"
-							class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground disabled:opacity-50"
-							disabled={actionLoading}
-							bind:value={selectedCashAccountIdVal}
-						>
-							<option value="">-- Select Cash Account --</option>
-							{#each cashAccounts as acc}
-								<option value={String(acc.id)}
-									>{acc.name} (Bal: {acc.currentBalance.toFixed(3)} BHD)</option
+				<!-- Destination Cash / Bank Account Selector -->
+				{#if canApproveOrReject}
+					<div class="flex flex-col gap-3 pt-4 border-t border-border/40 text-xs">
+						<div class="flex flex-col gap-1.5">
+							<span class="font-semibold text-muted-foreground">Move Amount To *</span>
+							<div class="grid grid-cols-2 gap-2">
+								<button
+									type="button"
+									disabled={actionLoading}
+									onclick={() => {
+										destinationMode = 'cash';
+										selectedBankIdVal = '';
+									}}
+									class="flex items-center justify-center gap-1.5 h-9.5 px-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 {destinationMode === 'cash' ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-1 ring-emerald-500/30' : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
 								>
-							{/each}
-						</select>
+									<Coins class="h-3.5 w-3.5" />
+									<span>Cash Account</span>
+								</button>
+								<button
+									type="button"
+									disabled={actionLoading}
+									onclick={() => {
+										destinationMode = 'bank';
+										selectedCashAccountIdVal = '';
+									}}
+									class="flex items-center justify-center gap-1.5 h-9.5 px-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 {destinationMode === 'bank' ? 'bg-blue-50 border-blue-500 text-blue-700 ring-1 ring-blue-500/30' : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
+								>
+									<Landmark class="h-3.5 w-3.5" />
+									<span>Bank Account</span>
+								</button>
+							</div>
+						</div>
+
+						{#if destinationMode === 'cash'}
+							<div class="flex flex-col gap-1.5">
+								<label for="cashAccountId" class="font-semibold text-muted-foreground"
+									>Destination Cash Account *</label
+								>
+								<select
+									id="cashAccountId"
+									class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground disabled:opacity-50"
+									disabled={actionLoading}
+									bind:value={selectedCashAccountIdVal}
+								>
+									<option value="">-- Select Cash Account --</option>
+									{#each cashAccounts as acc}
+										<option value={String(acc.id)}
+											>{acc.name} (Bal: {acc.currentBalance.toFixed(3)} BHD)</option
+										>
+									{/each}
+								</select>
+							</div>
+						{:else}
+							<div class="flex flex-col gap-1.5">
+								<label for="bankAccountId" class="font-semibold text-muted-foreground"
+									>Receiving Bank Account *</label
+								>
+								<select
+									id="bankAccountId"
+									class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground disabled:opacity-50"
+									disabled={actionLoading}
+									bind:value={selectedBankIdVal}
+								>
+									<option value="">-- Select Bank Account --</option>
+									{#each bankAccounts as bank}
+										<option value={String(bank.id)}
+											>{bank.bankName} ({bank.accountNumber}) — {bank.currentBalance.toFixed(3)} BHD</option
+										>
+									{/each}
+								</select>
+							</div>
+						{/if}
 					</div>
 				{/if}
 
-				<!-- Action Buttons (Approve / Reject) (only when normal_accountant) -->
-				{#if receiptDetail.status?.toLowerCase() === 'pending' && hasRole('normal_accountant')}
+				<!-- Action Buttons (Approve / Reject) -->
+				{#if canApproveOrReject}
 					<div class="flex gap-3 pt-4 border-t border-border/40 justify-end">
 						<button
 							class="px-4 py-2 text-xs font-bold rounded-xl cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
 							onclick={() => requestStatusChange('success')}
 							disabled={actionLoading ||
-								(receiptDetail.paymentMode?.toLowerCase() === 'cash' &&
-									!selectedCashAccountIdVal)}
+								(destinationMode === 'cash' && !selectedCashAccountIdVal) ||
+								(destinationMode === 'bank' && !selectedBankIdVal)}
 						>
 							{#if actionLoading}
 								<RefreshCw class="h-3.5 w-3.5 animate-spin" />
 							{/if}
-							Approve Payment
+							Approve &amp; Credit Account
 						</button>
 						<button
 							class="px-4 py-2 text-xs font-bold rounded-xl cursor-pointer bg-red-600 hover:bg-red-700 text-white flex items-center gap-1.5 transition-all shadow-sm"
-							onclick={() => requestStatusChange('failed')}
+							onclick={() => requestStatusChange('rejected')}
 							disabled={actionLoading}
 						>
 							{#if actionLoading}
