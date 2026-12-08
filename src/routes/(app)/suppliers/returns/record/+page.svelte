@@ -296,12 +296,39 @@
 		prSupplierId !== ''
 	);
 
+	async function fetchAllPaginated(endpoint: string, batchSize = 1000): Promise<any[]> {
+		const all: any[] = [];
+		const seenKeys = new Set<string>();
+		let currentPage = 1;
+
+		while (true) {
+			const res = await apiFetch<any>(endpoint, { params: { page: currentPage, pageSize: batchSize } });
+			const batch: any[] = res?.items || (Array.isArray(res) ? res : []);
+			const totalCount = Number(res?.totalCount ?? res?.total_count ?? 0);
+
+			for (const item of batch) {
+				const key = item?.id != null ? String(item.id) : item?.documentNumber || `${currentPage}:${all.length}`;
+				if (!seenKeys.has(key)) {
+					seenKeys.add(key);
+					all.push(item);
+				}
+			}
+
+			if (batch.length < batchSize || (totalCount > 0 && all.length >= totalCount)) {
+				break;
+			}
+			currentPage += 1;
+		}
+
+		return all;
+	}
+
 	// ─── Lifecycle & Master Data Loading ─────────────────────────────────────────
 	onMount(async () => {
 		try {
 			const [salesmenRes, headsRes, suppliersRes, banksRes, accountsRes] = await Promise.allSettled([
 				apiFetch<any>('/api/sales-entries/salesmen'),
-				apiFetch<any>('/api/sales-entries/heads?pageSize=500'),
+				fetchAllPaginated('/api/sales-entries/heads', 1000),
 				getSuppliers(),
 				getBanks(),
 				getAccounts()
@@ -311,7 +338,7 @@
 				salesmenList = Array.isArray(salesmenRes.value) ? salesmenRes.value : (salesmenRes.value?.items || []);
 			}
 			if (headsRes.status === 'fulfilled') {
-				headsList = Array.isArray(headsRes.value) ? headsRes.value : (headsRes.value?.items || []);
+				headsList = headsRes.value || [];
 			}
 			if (suppliersRes.status === 'fulfilled') {
 				suppliersList = suppliersRes.value || [];
@@ -371,10 +398,7 @@
 		try {
 			const serviceConfig = getServiceConfig(srServiceType);
 			const segment = serviceConfig.segment;
-			const params: any = { page: 1, pageSize: 100 };
-
-			const res = await apiFetch<any>(`api/sales-entries/${segment}`, { params });
-			const rawItems = res?.items || (Array.isArray(res) ? res : []);
+			const rawItems = await fetchAllPaginated(`api/sales-entries/${segment}`, 1000);
 
 			if (srHeadId) {
 				const selectedHead = headsList.find((h) => h.id === Number(srHeadId));
@@ -629,10 +653,7 @@
 		try {
 			const serviceConfig = getServiceConfig(prServiceType);
 			const segment = serviceConfig.segment;
-			const params: any = { page: 1, pageSize: 200 };
-
-			const res = await apiFetch<any>(`api/sales-entries/${segment}`, { params }).catch(() => ({ items: [] }));
-			const rawItems: any[] = res?.items || (Array.isArray(res) ? res : []);
+			const rawItems = await fetchAllPaginated(`api/sales-entries/${segment}`, 1000).catch(() => []);
 
 			if (prSupplierId) {
 				const supObj = suppliersList.find((s) => s.id === Number(prSupplierId));
