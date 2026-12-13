@@ -5,6 +5,7 @@
 	import { currentUser, hasRole } from '$lib/stores/auth';
 	import { toast } from '$lib/stores/toast';
 	import { apiFetch } from '$lib/api/api-client';
+	import { fetchAllPaginated } from '$lib/api/pagination';
 	import { createPurchaseReturn, createSalesReturn, getSuppliers } from '$features/suppliers/api';
 	import type { SupplierResponse } from '$features/suppliers/types';
 	import { getBanks } from '$features/bank-accounts/api';
@@ -295,33 +296,6 @@
 		((prSupplierInfo?.totalPaid ?? 0) > 0 || (prSupplierInfo?.hasApprovedPayment ?? false)) &&
 		prSupplierId !== ''
 	);
-
-	async function fetchAllPaginated(endpoint: string, batchSize = 1000): Promise<any[]> {
-		const all: any[] = [];
-		const seenKeys = new Set<string>();
-		let currentPage = 1;
-
-		while (true) {
-			const res = await apiFetch<any>(endpoint, { params: { page: currentPage, pageSize: batchSize } });
-			const batch: any[] = res?.items || (Array.isArray(res) ? res : []);
-			const totalCount = Number(res?.totalCount ?? res?.total_count ?? 0);
-
-			for (const item of batch) {
-				const key = item?.id != null ? String(item.id) : item?.documentNumber || `${currentPage}:${all.length}`;
-				if (!seenKeys.has(key)) {
-					seenKeys.add(key);
-					all.push(item);
-				}
-			}
-
-			if (batch.length < batchSize || (totalCount > 0 && all.length >= totalCount)) {
-				break;
-			}
-			currentPage += 1;
-		}
-
-		return all;
-	}
 
 	// ─── Lifecycle & Master Data Loading ─────────────────────────────────────────
 	onMount(async () => {

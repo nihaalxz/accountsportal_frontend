@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { hasRole } from '$lib/stores/auth';
 	import { apiFetch } from '$lib/api/api-client';
+	import { fetchAllPaginated } from '$lib/api/pagination';
 	import {
 		createExpense,
 		getExpenseHeaders
@@ -274,7 +275,10 @@
 				apiFetch<SupplierOption[]>('/api/supplier').catch(() => []),
 				getSalaryProfiles().catch(() => []),
 				apiFetch<any[]>('/api/agent').catch(() => []),
-				apiFetch<any>('/api/sales-entries/heads?pageSize=500').catch(() => [])
+				fetchAllPaginated('/api/sales-entries/heads', {
+					batchSize: 1000,
+					params: { type: 'customer' }
+				}).catch(() => [])
 			]);
 			categories = Array.isArray(headersList) ? headersList : (headersList as any)?.items || [];
 			cashAccounts = (Array.isArray(cashList) ? cashList : (cashList as any)?.items || []).filter((a: any) => a.isActive);
