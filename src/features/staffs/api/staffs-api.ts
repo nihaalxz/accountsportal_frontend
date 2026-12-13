@@ -16,6 +16,37 @@ export async function fetchOperationalStaff(): Promise<StaffUserResponse[]> {
 	return res || [];
 }
 
+export async function fetchHrStaff(): Promise<StaffUserResponse[]> {
+	const res = await apiFetch<StaffUserResponse[]>('api/staffs/hr');
+	return res || [];
+}
+
+export async function createHrStaff(data: {
+	name: string;
+	email: string;
+	password: string;
+	role: string;
+}): Promise<{ message: string }> {
+	return await apiFetch<{ message: string }>('api/staffs/hr', {
+		method: 'POST',
+		body: JSON.stringify(data)
+	});
+}
+
+export async function updateHrStaffStatus(id: number, isActive: boolean): Promise<{ message: string }> {
+	return await apiFetch<{ message: string }>(`api/staffs/hr/${id}/status`, {
+		method: 'PUT',
+		body: JSON.stringify({ isActive })
+	});
+}
+
+export async function updateHrStaffRole(id: number, role: string): Promise<{ message: string }> {
+	return await apiFetch<{ message: string }>(`api/staffs/hr/${id}/role`, {
+		method: 'PUT',
+		body: JSON.stringify({ role })
+	});
+}
+
 export async function createAccountsStaff(data: {
 	name: string;
 	email: string;

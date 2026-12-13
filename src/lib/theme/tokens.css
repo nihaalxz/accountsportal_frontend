@@ -11,6 +11,7 @@
 
 	--color-primary: hsl(var(--primary));
 	--color-primary-foreground: hsl(var(--primary-foreground));
+	--color-brand-secondary: hsl(var(--brand-secondary));
 
 	--color-secondary: hsl(var(--secondary));
 	--color-secondary-foreground: hsl(var(--secondary-foreground));
@@ -57,35 +58,36 @@
 		--safe-left: env(safe-area-inset-left, 0px);
 		--safe-right: env(safe-area-inset-right, 0px);
 
-		/* Warm off-white background and light theme setup */
-		--background: 40 20% 98%; /* warm cream-tinted white */
-		--foreground: 20 20% 12%; /* deep charcoal warm dark text */
+		/* Cool crisp neutral background and light theme setup */
+		--background: 220 20% 98%;
+		--foreground: 240 18% 12%;
 
 		--card: 0 0% 100%;
-		--card-foreground: 20 20% 12%;
+		--card-foreground: 240 18% 12%;
 
 		--popover: 0 0% 100%;
-		--popover-foreground: 20 20% 12%;
+		--popover-foreground: 240 18% 12%;
 
-		/* Accounts Yellow / Amber Identity */
-		--primary: 45 93% 47%; /* #EAB308 Amber 500 */
-		--primary-foreground: 45 95% 5%; /* very dark warm amber for perfect contrast */
-		--ring: 45 93% 47%;
+		/* Texas Logo Identity (#573c97 Purple & #21bfd8 Cyan) */
+		--primary: 258 43% 41%; /* #573c97 */
+		--primary-foreground: 0 0% 100%;
+		--brand-secondary: 188 74% 49%; /* #21bfd8 */
+		--ring: 188 74% 49%; /* #21bfd8 */
 
-		--secondary: 40 10% 92%;
-		--secondary-foreground: 20 20% 12%;
+		--secondary: 240 12% 94%;
+		--secondary-foreground: 240 18% 12%;
 
-		--muted: 40 10% 94%;
-		--muted-foreground: 20 10% 46%;
+		--muted: 240 12% 95%;
+		--muted-foreground: 240 8% 46%;
 
-		--accent: 45 93% 93%; /* soft light amber background accent */
-		--accent-foreground: 45 95% 15%;
+		--accent: 188 70% 94%; /* soft #21bfd8 cyan tint */
+		--accent-foreground: 258 43% 28%; /* deep #573c97 purple ink */
 
 		--destructive: 0 84.2% 60.2%;
 		--destructive-foreground: 0 0% 98%;
 
-		--border: 20 10% 88%;
-		--input: 20 10% 88%;
+		--border: 240 12% 89%;
+		--input: 240 12% 89%;
 
 		--success: 142.1 76.2% 36.3%;
 		--success-foreground: 0 0% 100%;
@@ -93,7 +95,7 @@
 		--warning: 38 92% 50%;
 		--warning-foreground: 0 0% 100%;
 
-		--info: 217.2 91.2% 59.8%;
+		--info: 188 74% 49%; /* #21bfd8 */
 		--info-foreground: 0 0% 100%;
 
 		--financial-positive: 142.1 76.2% 36.3%;
@@ -102,33 +104,35 @@
 
 	.dark {
 		/* Deep neutral dark background */
-		--background: 20 15% 4%;
-		--foreground: 40 15% 94%;
+		--background: 230 20% 6%;
+		--foreground: 220 20% 95%;
 
-		--card: 20 15% 7%;
-		--card-foreground: 40 15% 94%;
+		--card: 230 18% 9%;
+		--card-foreground: 220 20% 95%;
 
-		--popover: 20 15% 7%;
-		--popover-foreground: 40 15% 94%;
+		--popover: 230 18% 9%;
+		--popover-foreground: 220 20% 95%;
 
-		--primary: 45 93% 47%; /* Amber 500 */
-		--primary-foreground: 45 95% 5%;
-		--ring: 45 93% 47%;
+		/* Texas Logo Identity (#573c97 Purple & #21bfd8 Cyan) */
+		--primary: 258 55% 58%;
+		--primary-foreground: 0 0% 100%;
+		--brand-secondary: 188 74% 49%; /* #21bfd8 */
+		--ring: 188 74% 49%; /* #21bfd8 */
 
-		--secondary: 20 10% 15%;
-		--secondary-foreground: 40 15% 94%;
+		--secondary: 230 14% 16%;
+		--secondary-foreground: 220 20% 95%;
 
-		--muted: 20 10% 12%;
-		--muted-foreground: 20 10% 64%;
+		--muted: 230 14% 13%;
+		--muted-foreground: 220 10% 64%;
 
-		--accent: 45 93% 15%; /* deep warm amber accent */
-		--accent-foreground: 45 93% 75%;
+		--accent: 188 60% 16%;
+		--accent-foreground: 188 80% 78%;
 
 		--destructive: 0 62.8% 30.6%;
 		--destructive-foreground: 0 0% 98%;
 
-		--border: 20 10% 15%;
-		--input: 20 10% 15%;
+		--border: 230 14% 17%;
+		--input: 230 14% 17%;
 	}
 
 	.theme-master-accountant {

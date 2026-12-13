@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PortalType } from '../types/staff-types';
-	import { Building2, Briefcase, Wrench } from 'lucide-svelte';
+	import { Building2, Briefcase, Wrench, UserCog } from 'lucide-svelte';
 
 	let props = $props<{ portal: PortalType }>();
 
@@ -10,6 +10,9 @@
 		}
 		if (props.portal === 'sales') {
 			return { label: 'Sales', color: 'text-emerald-600 bg-emerald-500/10 border-emerald-200', dot: 'bg-emerald-500', icon: Briefcase };
+		}
+		if (props.portal === 'hr') {
+			return { label: 'HR', color: 'text-teal-600 bg-teal-500/10 border-teal-200', dot: 'bg-teal-500', icon: UserCog };
 		}
 		return { label: 'Operational', color: 'text-purple-600 bg-purple-500/10 border-purple-200', dot: 'bg-purple-500', icon: Wrench };
 	});

@@ -3,7 +3,8 @@
 	import {
 		createAccountsStaff,
 		createSalesStaff,
-		createOperationalStaff
+		createOperationalStaff,
+		createHrStaff
 	} from '../api/staffs-api';
 	import { toast } from '$lib/stores/toast';
 	import {
@@ -11,6 +12,7 @@
 		Building2,
 		Briefcase,
 		Wrench,
+		UserCog,
 		UserPlus,
 		Loader2,
 		ShieldCheck,
@@ -58,6 +60,12 @@
 			permVisas: true,
 			permVfs: true,
 			permHolidays: true
+		},
+		hr: {
+			name: '',
+			email: '',
+			password: '',
+			role: 'hr_manager' as 'hr_admin' | 'hr_manager' | 'hr_viewer'
 		}
 	});
 
@@ -76,6 +84,7 @@
 			permVfs: true,
 			permHolidays: true
 		};
+		forms.hr = { name: '', email: '', password: '', role: 'hr_manager' };
 		errorMsg = null;
 		loading = false;
 	}
@@ -115,6 +124,15 @@
 					role: 'Salesman'
 				});
 				toast.success(`Sales staff user "${f.name.trim()}" created successfully.`);
+			} else if (selectedPortal === 'hr') {
+				const f = forms.hr;
+				await createHrStaff({
+					name: f.name.trim(),
+					email: f.email.trim(),
+					password: f.password.trim(),
+					role: f.role
+				});
+				toast.success(`HR user "${f.name.trim()}" created successfully.`);
 			} else {
 				const f = forms.operational;
 				const permissions: string[] =
@@ -187,7 +205,7 @@
 					<span class="text-xs font-bold text-foreground uppercase tracking-wider block"
 						>1. Select Target Portal</span
 					>
-					<div class="grid grid-cols-3 gap-2">
+					<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
 						<!-- Accounts Portal -->
 						<button
 							type="button"
@@ -225,6 +243,19 @@
 						>
 							<Wrench class="h-5 w-5" />
 							<span class="text-xs font-bold">Operational</span>
+						</button>
+
+						<!-- HR Portal -->
+						<button
+							type="button"
+							onclick={() => { selectedPortal = 'hr'; errorMsg = null; }}
+							class="p-3 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
+								{selectedPortal === 'hr'
+								? 'border-teal-500 bg-teal-500/10 text-teal-600 shadow-sm ring-1 ring-teal-500/30'
+								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+						>
+							<UserCog class="h-5 w-5" />
+							<span class="text-xs font-bold">HR Portal</span>
 						</button>
 					</div>
 				</div>
@@ -448,6 +479,62 @@
 									</p>
 								</div>
 							{/if}
+						</div>
+					{:else if selectedPortal === 'hr'}
+						<div class="space-y-2 pt-2 border-t border-border/60">
+							<span class="text-xs font-bold text-foreground block">HR Portal Role</span>
+							<div class="grid grid-cols-3 gap-2">
+								<label
+									class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+										{forms.hr.role === 'hr_manager'
+										? 'border-teal-500 bg-teal-500/10 text-teal-700 font-bold shadow-xs'
+										: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+								>
+									<input
+										type="radio"
+										name="hrRole"
+										value="hr_manager"
+										bind:group={forms.hr.role}
+										class="sr-only"
+									/>
+									<span class="text-xs">HR Manager</span>
+									<span class="text-[10px] font-normal opacity-80">Read & Write</span>
+								</label>
+
+								<label
+									class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+										{forms.hr.role === 'hr_viewer'
+										? 'border-teal-500 bg-teal-500/10 text-teal-700 font-bold shadow-xs'
+										: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+								>
+									<input
+										type="radio"
+										name="hrRole"
+										value="hr_viewer"
+										bind:group={forms.hr.role}
+										class="sr-only"
+									/>
+									<span class="text-xs">HR Viewer</span>
+									<span class="text-[10px] font-normal opacity-80">Read-Only</span>
+								</label>
+
+								<label
+									class="p-2.5 rounded-xl border flex flex-col items-center text-center gap-0.5 cursor-pointer transition-all
+										{forms.hr.role === 'hr_admin'
+										? 'border-teal-500 bg-teal-500/10 text-teal-700 font-bold shadow-xs'
+										: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+								>
+									<input
+										type="radio"
+										name="hrRole"
+										value="hr_admin"
+										bind:group={forms.hr.role}
+										class="sr-only"
+									/>
+									<span class="text-xs">HR Admin</span>
+									<span class="text-[10px] font-normal opacity-80">Full Control</span>
+								</label>
+							</div>
 						</div>
 					{/if}
 				</div>

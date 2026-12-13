@@ -168,6 +168,13 @@
 					<User class="mr-2 h-4 w-4" />
 					<span>Profile Settings</span>
 				</DropdownMenu.Item>
+				<DropdownMenu.Item
+					onclick={() => goto('/profile?tab=salary')}
+					class="cursor-pointer text-xs font-medium"
+				>
+					<User class="mr-2 h-4 w-4 text-emerald-600" />
+					<span>My Salary Wallet</span>
+				</DropdownMenu.Item>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
 					onclick={handleLogout}

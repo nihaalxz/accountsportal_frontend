@@ -8,8 +8,10 @@
 	import EditPermissionsModal from './EditPermissionsModal.svelte';
 	import EditEmailModal from './EditEmailModal.svelte';
 	import EditSalesTargetModal from './EditSalesTargetModal.svelte';
-	import { Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Pencil, Mail, Target } from 'lucide-svelte';
+	import { Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Pencil, Mail, Target, Power } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
+	import { updateHrStaffRole, updateHrStaffStatus } from '../api/staffs-api';
+	import { toast } from '$lib/stores/toast';
 
 	let props = $props<{
 		users: StaffUserResponse[];
@@ -85,7 +87,36 @@
 	function avatarGradient(p: PortalType): string {
 		if (p === 'accounts') return 'from-blue-400 to-blue-600';
 		if (p === 'sales') return 'from-emerald-400 to-emerald-600';
+		if (p === 'hr') return 'from-teal-400 to-teal-600';
 		return 'from-purple-400 to-purple-600';
+	}
+
+	let updatingHrId = $state<number | null>(null);
+
+	async function handleHrRoleChange(u: StaffUserResponse, role: string) {
+		updatingHrId = u.id;
+		try {
+			await updateHrStaffRole(u.id, role);
+			toast.success(`Updated role for ${u.name}.`);
+			props.onRefresh?.();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to update HR role.');
+		} finally {
+			updatingHrId = null;
+		}
+	}
+
+	async function handleHrToggleStatus(u: StaffUserResponse) {
+		updatingHrId = u.id;
+		try {
+			await updateHrStaffStatus(u.id, !u.isActive);
+			toast.success(`${u.name} is now ${!u.isActive ? 'active' : 'inactive'}.`);
+			props.onRefresh?.();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to update HR status.');
+		} finally {
+			updatingHrId = null;
+		}
 	}
 
 	function formatDate(dt?: string | null): string {
@@ -333,6 +364,29 @@
 												>
 													<Pencil class="h-3 w-3" />
 													<span>Role / Access</span>
+												</button>
+											{/if}
+
+											{#if props.portal === 'hr'}
+												<select
+													value={u.role || 'hr_manager'}
+													disabled={updatingHrId === u.id}
+													onchange={(e) => handleHrRoleChange(u, e.currentTarget.value)}
+													class="h-7 px-2 rounded-lg border border-teal-200/80 bg-teal-500/10 text-teal-700 text-[11px] font-semibold cursor-pointer"
+													aria-label="HR Role"
+												>
+													<option value="hr_admin">HR Admin</option>
+													<option value="hr_manager">HR Manager</option>
+													<option value="hr_viewer">HR Viewer</option>
+												</select>
+												<button
+													onclick={() => handleHrToggleStatus(u)}
+													disabled={updatingHrId === u.id}
+													class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background hover:bg-muted text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+													title={u.isActive ? 'Deactivate HR User' : 'Activate HR User'}
+												>
+													<Power class="h-3 w-3" />
+													<span>{u.isActive ? 'Deactivate' : 'Activate'}</span>
 												</button>
 											{/if}
 										</div>

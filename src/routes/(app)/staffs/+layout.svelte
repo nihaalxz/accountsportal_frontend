@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { Users, Wallet, Briefcase, ShieldCheck, UserPlus, ShieldAlert } from 'lucide-svelte';
+	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, UserPlus, ShieldAlert } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
 	import { staffsStore } from '$features/staffs/stores/staffs-store.svelte';
 	import CreateStaffModal from '$features/staffs/components/CreateStaffModal.svelte';
@@ -8,18 +8,21 @@
 	let { children } = $props();
 
 	let showCreateModal = $state(false);
-	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational'>(
+	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational' | 'hr'>(
 		$page.url.pathname.includes('/staffs/operational')
 			? 'operational'
 			: $page.url.pathname.includes('/staffs/sales')
 				? 'sales'
-				: 'accounts'
+				: $page.url.pathname.includes('/staffs/hr')
+					? 'hr'
+					: 'accounts'
 	);
 
 	const tabs = [
 		{ label: 'Accounts Staff', route: '/staffs/accounts', icon: Wallet },
 		{ label: 'Sales Staff', route: '/staffs/sales', icon: Briefcase },
-		{ label: 'Operational Staff', route: '/staffs/operational', icon: ShieldCheck }
+		{ label: 'Operational Staff', route: '/staffs/operational', icon: ShieldCheck },
+		{ label: 'HR Staff', route: '/staffs/hr', icon: UserCog }
 	];
 
 	function isActiveRoute(currentPath: string, targetRoute: string): boolean {

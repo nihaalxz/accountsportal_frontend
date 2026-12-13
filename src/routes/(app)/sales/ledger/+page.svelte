@@ -70,7 +70,20 @@
 	// Helper for account composite key
 	function getAccountKey(acc: any) {
 		if (!acc) return '';
-		return `${acc.type || 'customer'}_${acc.id}`;
+		return `${(acc.type || 'customer').toLowerCase()}_${acc.id}`;
+	}
+
+	function findMatchingAccount(list: any[], targetId: string, targetType?: string | null) {
+		const normalizedType = targetType?.trim().toLowerCase();
+		if (normalizedType) {
+			return list.find(
+				(a) => String(a.id) === String(targetId) && (a.type || 'customer').toLowerCase() === normalizedType
+			);
+		}
+		return (
+			list.find((a) => String(a.id) === String(targetId) && (a.type || 'customer').toLowerCase() === 'customer') ??
+			list.find((a) => String(a.id) === String(targetId))
+		);
 	}
 
 	// Load Salesmen List
@@ -104,27 +117,73 @@
 		}
 	}
 
-	// Load Directory of Customers & Agents
+	let directoryLoaded = $state(false);
+	let lastHandledUrlKey = '';
+
+	async function resolveUrlAccountSelection(targetId: string | null, targetType: string | null, fallbackToFirst: boolean) {
+		const urlKey = `${targetId ?? ''}|${targetType ?? ''}`;
+		lastHandledUrlKey = urlKey;
+
+		if (targetId) {
+			let match = findMatchingAccount(accountsList, targetId, targetType);
+			if (!match) {
+				try {
+					const typeQuery = targetType ? `?type=${encodeURIComponent(targetType)}` : '';
+					const detail = await apiFetch<any>(`api/sales-entries/heads/${encodeURIComponent(targetId)}${typeQuery}`);
+					if (detail && detail.id != null) {
+						match = detail;
+						if (!accountsList.some((a) => getAccountKey(a) === getAccountKey(detail))) {
+							accountsList = [detail, ...accountsList];
+						}
+					}
+				} catch (err) {
+					console.error('Failed to resolve targeted head from URL:', err);
+				}
+			}
+
+			if (match) {
+				selectAccount(match);
+				return;
+			}
+		}
+
+		if (fallbackToFirst && accountsList.length > 0) {
+			selectAccount(accountsList[0]);
+		}
+	}
+
+	// Load Directory of Customers & Agents (paginates cleanly beyond 500 heads)
 	async function loadDirectory(autoSelectFirst: boolean = false) {
 		try {
 			const typeParam = selectedCategory !== 'all' ? `&type=${selectedCategory}` : '';
 			const salesmanParam = selectedSalesmanId !== 'all' ? `&salesmanId=${selectedSalesmanId}` : '';
-			const res = await apiFetch<any>(`api/sales-entries/heads?pageSize=500${typeParam}${salesmanParam}`);
-			if (res && res.items) {
-				accountsList = res.items;
+			const pageSize = 1000;
+			let pageNum = 1;
+			let collected: any[] = [];
+			let totalCount = 0;
 
-				// Handle URL pre-selection or auto-selection
-				if (autoSelectFirst && urlHeadId) {
-					const targetType = urlType || 'customer';
-					const match = accountsList.find(
-						(a) => String(a.id) === String(urlHeadId) && (urlType ? a.type === targetType : true)
-					);
-					if (match) {
-						selectAccount(match);
-					} else if (accountsList.length > 0) {
-						selectAccount(accountsList[0]);
-					}
+			while (true) {
+				const res = await apiFetch<any>(
+					`api/sales-entries/heads?page=${pageNum}&pageSize=${pageSize}${typeParam}${salesmanParam}`
+				);
+				const items = Array.isArray(res?.items) ? res.items : [];
+				if (pageNum === 1) {
+					totalCount = Number(res?.totalCount ?? items.length);
 				}
+				collected = collected.concat(items);
+
+				if (items.length === 0 || collected.length >= totalCount || items.length < pageSize) {
+					break;
+				}
+				pageNum += 1;
+			}
+
+			accountsList = collected;
+			directoryLoaded = true;
+
+			// Handle URL pre-selection or auto-selection
+			if (autoSelectFirst && urlHeadId) {
+				await resolveUrlAccountSelection(urlHeadId, urlType, true);
 			}
 		} catch (err) {
 			console.error('Failed to load accounts directory:', err);
@@ -246,6 +305,14 @@
 
 	onDestroy(() => {
 		realtimeController?.unmount();
+	});
+
+	$effect(() => {
+		if (!directoryLoaded || !urlHeadId) return;
+		const urlKey = `${urlHeadId}|${urlType ?? ''}`;
+		if (urlKey !== lastHandledUrlKey) {
+			resolveUrlAccountSelection(urlHeadId, urlType, false);
+		}
 	});
 
 	// Filtered combobox items based on search query
@@ -659,7 +726,7 @@
 							<!-- Scrollable Options List -->
 							<div class="overflow-y-auto divide-y divide-border/40 p-1">
 								{#if filteredAccounts().length > 0}
-									{#each filteredAccounts() as item}
+									{#each filteredAccounts() as item (getAccountKey(item))}
 										<button
 											type="button"
 											onclick={() => selectAccount(item)}

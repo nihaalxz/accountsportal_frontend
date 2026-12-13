@@ -20,7 +20,8 @@ import {
 	TrendingUp,
 	BookUser,
 	CreditCard,
-	RotateCcw
+	RotateCcw,
+	Mail
 } from 'lucide-svelte';
 
 export interface NavigationItem {
@@ -174,6 +175,11 @@ export const navigationItems: NavigationItem[] = [
 			{ label: 'Salary Profiles', route: '/payroll/salary-profiles' },
 			{ label: 'Payroll History', route: '/payroll/history' }
 		]
+	},
+	{
+		label: 'Email',
+		route: '/email',
+		icon: Mail
 	}
 ];
 

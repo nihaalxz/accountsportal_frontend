@@ -10,6 +10,7 @@
 	const portalLabel = $derived.by(() => {
 		if (props.portal === 'accounts') return 'Accounts';
 		if (props.portal === 'sales') return 'Sales';
+		if (props.portal === 'hr') return 'HR';
 		return 'Operational';
 	});
 </script>

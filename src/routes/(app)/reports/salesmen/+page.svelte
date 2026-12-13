@@ -531,7 +531,9 @@
 			const endTs = indEndDate ? new Date(indEndDate + 'T23:59:59.999').getTime() : null;
 
 			list = list.filter((row: SalesmanProfitRecord) => {
-				const rawDate = row.bookingCreatedAt || row.createdAt;
+				const rawDate = row.isFinal
+					? (row.finalizedAt || row.updatedAt || row.bookingCreatedAt || row.createdAt)
+					: (row.bookingCreatedAt || row.createdAt);
 				if (!rawDate) return true;
 				const itemTs = new Date(rawDate).getTime();
 				if (isNaN(itemTs)) return true;

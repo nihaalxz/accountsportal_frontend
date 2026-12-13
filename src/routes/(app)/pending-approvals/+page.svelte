@@ -93,6 +93,9 @@
 		createdBy: number;
 		createdAt: string;
 		approvedAt?: string | null;
+		rejectedBy?: number | null;
+		rejectedAt?: string | null;
+		rejectionReason?: string | null;
 	}
 
 	interface PendingTransactionItem {
@@ -109,6 +112,10 @@
 		approvedBy?: number | null;
 		approvedByName?: string | null;
 		approvedAt?: string | null;
+		rejectedBy?: number | null;
+		rejectedByName?: string | null;
+		rejectedAt?: string | null;
+		returnReason?: string | null;
 		createdByName?: string;
 		sourceAccountName?: string;
 		destinationAccountName?: string;
@@ -168,6 +175,8 @@
 		requestedAt?: string;
 		approvedByUserId?: number | null;
 		approvedAt?: string | null;
+		rejectedByUserId?: number | null;
+		rejectedAt?: string | null;
 		rowVersion?: string;
 		documentNumber?: string | null;
 	}
@@ -220,7 +229,8 @@
 	}
 
 	// Filtering & Date Range State
-	let statusFilter = $state<'pending' | 'approved_today' | 'approved_all' | 'all'>('pending');
+	type StatusScope = 'pending' | 'approved_today' | 'approved_all' | 'rejected_today' | 'rejected_all' | 'all';
+	let statusFilter = $state<StatusScope>('pending');
 	let datePreset = $state<'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom'>('all');
 	let startDate = $state<string>('');
 	let endDate = $state<string>('');
@@ -281,15 +291,28 @@
 		loadAllPending();
 	}
 
-	function handleStatusFilterChange(newStatus: 'pending' | 'approved_today' | 'approved_all' | 'all') {
+	function handleStatusFilterChange(newStatus: StatusScope) {
+		const wasTodayScope = statusFilter === 'approved_today' || statusFilter === 'rejected_today';
 		statusFilter = newStatus;
-		if (newStatus === 'approved_today') {
+		if (newStatus === 'approved_today' || newStatus === 'rejected_today') {
 			datePreset = 'today';
 			const today = getTodayDateString();
 			startDate = today;
 			endDate = today;
+		} else if (wasTodayScope) {
+			datePreset = 'all';
+			startDate = '';
+			endDate = '';
 		}
 		loadAllPending();
+	}
+
+	function getStatusBadgeClass(status: string | null | undefined): string {
+		const st = (status || '').toLowerCase();
+		if (st.includes('reject')) {
+			return 'bg-rose-500/10 text-rose-600 border border-rose-500/20';
+		}
+		return 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20';
 	}
 
 	function resetFilters() {
@@ -391,6 +414,14 @@
 				prStatus = 'approved';
 				srStatus = 'approved';
 				spStatus = 'Approved';
+			} else if (statusFilter === 'rejected_today' || statusFilter === 'rejected_all') {
+				paStatus = 'rejected';
+				expStatus = 'rejected';
+				txnStatus = 'rejected';
+				jrnStatus = 'rejected';
+				prStatus = 'rejected';
+				srStatus = 'rejected';
+				spStatus = 'Rejected';
 			} else if (statusFilter === 'all') {
 				paStatus = 'all';
 				expStatus = 'all';
@@ -439,6 +470,7 @@
 				const st = (e.status || '').toLowerCase();
 				if (expStatus === 'pending') return st === 'pendingapproval';
 				if (expStatus === 'approved') return st === 'approved' || st === 'posted';
+				if (expStatus === 'rejected') return st === 'rejected';
 				return true;
 			});
 
@@ -449,6 +481,7 @@
 				if (!isRelevant) return false;
 				if (txnStatus === 'pending') return st === 'pending';
 				if (txnStatus === 'approved') return st === 'approved' || st === 'posted';
+				if (txnStatus === 'rejected') return st === 'rejected';
 				return true;
 			});
 
@@ -456,6 +489,7 @@
 				const st = (j.status || '').toLowerCase();
 				if (jrnStatus === 'pending') return st === 'pending';
 				if (jrnStatus === 'approved') return st === 'approved' || st === 'posted';
+				if (jrnStatus === 'rejected') return st === 'rejected';
 				return true;
 			});
 
@@ -463,6 +497,7 @@
 				const st = (r.status || '').toLowerCase();
 				if (prStatus === 'pending') return st.includes('pending');
 				if (prStatus === 'approved') return st.includes('approved') || st.includes('posted');
+				if (prStatus === 'rejected') return st.includes('rejected');
 				return true;
 			});
 
@@ -470,6 +505,7 @@
 				const st = (r.status || '').toLowerCase();
 				if (srStatus === 'pending') return st.includes('pending');
 				if (srStatus === 'approved') return st.includes('approved') || st.includes('posted');
+				if (srStatus === 'rejected') return st.includes('rejected');
 				return true;
 			});
 
@@ -484,6 +520,7 @@
 				const statusVal = (p.status || '').toLowerCase();
 				if (spStatus === 'Pending') return statusVal === 'pending';
 				if (spStatus === 'Approved') return statusVal === 'approved' || statusVal === 'posted';
+				if (spStatus === 'Rejected') return statusVal === 'rejected';
 				return true;
 			});
 
@@ -566,7 +603,7 @@
 		if (isNaN(d.getTime())) return true;
 		const dateOnly = getBahrainDateString(d);
 
-		if (statusFilter === 'approved_today') {
+		if (statusFilter === 'approved_today' || statusFilter === 'rejected_today') {
 			const today = getTodayDateString();
 			return dateOnly === today;
 		}
@@ -598,14 +635,19 @@
 	});
 
 	const filteredExpenses = $derived(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingExpenses.filter((e) => {
 			// Exclude contra-transfer expenses — these are treasury movements and
 			// should only appear in the "Treasury Txns" tab, not "Payment Vouchers".
 			const cat = categoriesList.find((c: any) => Number(c.id) === Number(e.expenseCategoryId));
 			if (cat && (cat.category === 'Contra' || cat.name === 'Internal Contra Transfer')) return false;
 
-			const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-			const dt = useApprovedDate ? (e.approvedAt || e.createdAt || e.expenseDate) : (e.expenseDate || e.createdAt);
+			const dt = useRejectedDate
+				? (e.rejectedAt || e.createdAt || e.expenseDate)
+				: useApprovedDate
+					? (e.approvedAt || e.createdAt || e.expenseDate)
+					: (e.expenseDate || e.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const catLabel = getCategoryLabel(e.expenseCategoryId);
@@ -620,6 +662,7 @@
 
 	const filteredTransactions = $derived(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingTransactions.filter((t) => {
 			const txType = (t.transactionType || '').toLowerCase();
 			const refType = (t.referenceType || '').toLowerCase();
@@ -630,7 +673,11 @@
 				return false;
 			}
 
-			const dt = useApprovedDate ? (t.approvedAt || t.createdAt) : t.createdAt;
+			const dt = useRejectedDate
+				? (t.rejectedAt || t.createdAt)
+				: useApprovedDate
+					? (t.approvedAt || t.createdAt)
+					: t.createdAt;
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const user = getUserLabel(t.createdBy, t.createdByName);
@@ -652,8 +699,9 @@
 	});
 
 	const filteredJournals = $derived(() => {
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingJournals.filter((j) => {
-			const dt = j.approvedAt || j.createdAt;
+			const dt = useRejectedDate ? (j.approvedAt || j.updatedAt || j.createdAt) : (j.approvedAt || j.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const match = matchesSearch(j.journalNumber) || matchesSearch(j.debitPartyName) || matchesSearch(j.creditPartyName) || matchesSearch(j.note) || matchesSearch(j.createdByName) || matchesSearch(String(j.amount));
@@ -664,8 +712,9 @@
 	});
 
 	const filteredPurchaseReturns = $derived(() => {
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingPurchaseReturns.filter((pr) => {
-			const dt = pr.approvedAt || pr.requestedAt || pr.createdAt;
+			const dt = useRejectedDate ? (pr.rejectedAt || pr.requestedAt || pr.createdAt) : (pr.approvedAt || pr.requestedAt || pr.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const sup = getSupplierLabel(pr.supplierId);
@@ -678,8 +727,9 @@
 	});
 
 	const filteredSalesReturns = $derived(() => {
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingSalesReturns.filter((sr) => {
-			const dt = sr.approvedAt || sr.requestedAt || sr.createdAt;
+			const dt = useRejectedDate ? (sr.rejectedAt || sr.requestedAt || sr.createdAt) : (sr.approvedAt || sr.requestedAt || sr.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const rec = getRecipientLabel(sr.recipientType, sr.recipientId, sr);
@@ -693,11 +743,16 @@
 
 	const filteredSupplierSettlements = $derived(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
+		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		return pendingSupplierSettlements.filter((s) => {
 			if (useApprovedDate && !isMasterAccountantUserId(s.approvedByUserId)) {
 				return false;
 			}
-			const dt = useApprovedDate ? (s.approvedAt || s.requestedAt || s.createdAt) : (s.requestedAt || s.createdAt);
+			const dt = useRejectedDate
+				? (s.rejectedAt || s.requestedAt || s.createdAt)
+				: useApprovedDate
+					? (s.approvedAt || s.requestedAt || s.createdAt)
+					: (s.requestedAt || s.createdAt);
 			if (!isWithinDateRange(dt)) return false;
 			if (searchQuery.trim()) {
 				const sup = getSupplierLabel(s.supplierId, s);
@@ -1032,10 +1087,11 @@
 		isExportingPdf = true;
 		try {
 			const todayStr = getTodayDateString();
+			const isTodayScope = statusFilter === 'approved_today' || statusFilter === 'rejected_today';
 			await previewDocument('report', 'pending-approvals', {
 				status: statusFilter,
-				startDate: startDate || (datePreset === 'today' || statusFilter === 'approved_today' ? todayStr : undefined),
-				endDate: endDate || (datePreset === 'today' || statusFilter === 'approved_today' ? todayStr : undefined),
+				startDate: startDate || (datePreset === 'today' || isTodayScope ? todayStr : undefined),
+				endDate: endDate || (datePreset === 'today' || isTodayScope ? todayStr : undefined),
 				approvedToday: statusFilter === 'approved_today' ? 'true' : 'false'
 			});
 			addToast('Generated PDF audit statement.', 'success');
@@ -1493,139 +1549,128 @@
 
 	<!-- Refined Filter Panel -->
 	<div class="bg-card border border-border rounded-3xl p-5 shadow-xs space-y-4">
-		<!-- First Row: Status Segmentation & Quick Presets -->
-		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-			<!-- Status Filters -->
-			<div class="space-y-1.5">
-				<span class="text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center gap-1.5">
-					<Filter class="h-3 w-3 text-primary" />
-					Audit Status Scope
-				</span>
-				<div class="flex flex-wrap items-center bg-muted/40 p-1 rounded-xl border border-border/80 gap-1">
-					<button
-						onclick={() => handleStatusFilterChange('pending')}
-						class={[
-							'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-							statusFilter === 'pending'
-								? 'bg-amber-500 text-white shadow-xs'
-								: 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						<Clock class="h-3.5 w-3.5" />
-						<span>Pending Review</span>
-						{#if statusFilter === 'pending' && counts().total > 0}
-							<span class="px-1.5 py-0.2 bg-white/20 text-white rounded text-[10px] font-bold">
-								{counts().total}
-							</span>
-						{/if}
-					</button>
+		<!-- First Row: Status Segmentation -->
+		<div class="space-y-1.5">
+			<span class="text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center gap-1.5">
+				<Filter class="h-3 w-3 text-primary" />
+				Audit Status Scope
+			</span>
+			<div class="flex flex-wrap items-center bg-muted/40 p-1 rounded-xl border border-border/80 gap-1 w-fit max-w-full">
+				<button
+					onclick={() => handleStatusFilterChange('pending')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'pending'
+							? 'bg-amber-500 text-white shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<Clock class="h-3.5 w-3.5" />
+					<span>Pending Review</span>
+					{#if statusFilter === 'pending' && counts().total > 0}
+						<span class="px-1.5 py-0.2 bg-white/20 text-white rounded text-[10px] font-bold">
+							{counts().total}
+						</span>
+					{/if}
+				</button>
 
-					<button
-						onclick={() => handleStatusFilterChange('approved_today')}
-						class={[
-							'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-							statusFilter === 'approved_today'
-								? 'bg-emerald-600 text-white shadow-xs'
-								: 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						<CheckCircle2 class="h-3.5 w-3.5" />
-						<span>Approved Today</span>
-					</button>
+				<button
+					onclick={() => handleStatusFilterChange('approved_today')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'approved_today'
+							? 'bg-emerald-600 text-white shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<CheckCircle2 class="h-3.5 w-3.5" />
+					<span>Approved Today</span>
+				</button>
 
-					<button
-						onclick={() => handleStatusFilterChange('approved_all')}
-						class={[
-							'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-							statusFilter === 'approved_all'
-								? 'bg-emerald-700 text-white shadow-xs'
-								: 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						<Check class="h-3.5 w-3.5" />
-						<span>All Approved History</span>
-					</button>
+				<button
+					onclick={() => handleStatusFilterChange('approved_all')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'approved_all'
+							? 'bg-emerald-700 text-white shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<Check class="h-3.5 w-3.5" />
+					<span>All Approved History</span>
+				</button>
 
-					<button
-						onclick={() => handleStatusFilterChange('all')}
-						class={[
-							'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-							statusFilter === 'all'
-								? 'bg-primary text-primary-foreground shadow-xs'
-								: 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						<span>All Statuses</span>
-					</button>
-				</div>
-			</div>
+				<button
+					onclick={() => handleStatusFilterChange('rejected_today')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'rejected_today'
+							? 'bg-rose-600 text-white shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<XCircle class="h-3.5 w-3.5" />
+					<span>Rejected Today</span>
+				</button>
 
-			<!-- Date Range Presets -->
-			<div class="space-y-1.5">
-				<span class="text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center gap-1.5">
-					<Calendar class="h-3 w-3 text-primary" />
-					Timeline Scope
-				</span>
-				<div class="flex flex-wrap items-center bg-muted/40 p-1 rounded-xl border border-border/80 gap-1">
-					<button
-						onclick={() => handleDatePresetChange('all')}
-						class={[
-							'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer',
-							datePreset === 'all' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						All Time
-					</button>
-					<button
-						onclick={() => handleDatePresetChange('today')}
-						class={[
-							'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer',
-							datePreset === 'today' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						Today
-					</button>
-					<button
-						onclick={() => handleDatePresetChange('yesterday')}
-						class={[
-							'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer',
-							datePreset === 'yesterday' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						Yesterday
-					</button>
-					<button
-						onclick={() => handleDatePresetChange('this_week')}
-						class={[
-							'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer',
-							datePreset === 'this_week' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						This Week
-					</button>
-					<button
-						onclick={() => handleDatePresetChange('this_month')}
-						class={[
-							'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer',
-							datePreset === 'this_month' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-						].join(' ')}
-					>
-						This Month
-					</button>
-				</div>
+				<button
+					onclick={() => handleStatusFilterChange('rejected_all')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'rejected_all'
+							? 'bg-rose-700 text-white shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<X class="h-3.5 w-3.5" />
+					<span>All Rejected History</span>
+				</button>
+
+				<button
+					onclick={() => handleStatusFilterChange('all')}
+					class={[
+						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
+						statusFilter === 'all'
+							? 'bg-primary text-primary-foreground shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					].join(' ')}
+				>
+					<span>All Statuses</span>
+				</button>
 			</div>
 		</div>
 
-		<!-- Second Row: Custom Dates + Live Search + Reset -->
-		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/60">
+		<!-- Second Row: Timeline Scope + Date Filters + Live Search + Reset -->
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-border/60">
 			<div class="flex flex-wrap items-center gap-3">
+				<div class="flex items-center gap-2">
+					<label for="timeline-scope" class="text-xs text-muted-foreground font-semibold flex items-center gap-1.5 whitespace-nowrap">
+						<Calendar class="h-3.5 w-3.5 text-primary" />
+						<span>Timeline Scope:</span>
+					</label>
+					<select
+						id="timeline-scope"
+						value={datePreset}
+						onchange={(e) => handleDatePresetChange(e.currentTarget.value as 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom')}
+						class="h-9 min-w-[145px] rounded-xl border border-border bg-background px-2.5 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+					>
+						<option value="all">All Time</option>
+						<option value="today">Today</option>
+						<option value="yesterday">Yesterday</option>
+						<option value="this_week">This Week</option>
+						<option value="this_month">This Month</option>
+						{#if datePreset === 'custom'}
+							<option value="custom">Custom Range</option>
+						{/if}
+					</select>
+				</div>
 				<div class="flex items-center gap-2">
 					<span class="text-xs text-muted-foreground font-semibold">From:</span>
 					<input
 						type="date"
 						bind:value={startDate}
 						onchange={() => { datePreset = 'custom'; loadAllPending(); }}
-						class="text-xs p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
+						class="h-9 text-xs px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
 					/>
 				</div>
 				<div class="flex items-center gap-2">
@@ -1634,7 +1679,7 @@
 						type="date"
 						bind:value={endDate}
 						onchange={() => { datePreset = 'custom'; loadAllPending(); }}
-						class="text-xs p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
+						class="h-9 text-xs px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
 					/>
 				</div>
 				{#if startDate || endDate || searchQuery || statusFilter !== 'pending' || datePreset !== 'all'}
@@ -1642,7 +1687,7 @@
 						variant="ghost"
 						size="sm"
 						onclick={resetFilters}
-						class="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl cursor-pointer flex items-center gap-1.5 border border-border/60"
+						class="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl cursor-pointer flex items-center gap-1.5 border border-border/60"
 					>
 						<RotateCcw class="h-3.5 w-3.5" />
 						<span>Reset Filters</span>
@@ -1650,13 +1695,13 @@
 				{/if}
 			</div>
 
-			<div class="relative min-w-[280px] max-w-md w-full sm:w-auto">
+			<div class="relative min-w-[260px] max-w-md w-full lg:w-auto">
 				<Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
 				<input
 					type="text"
 					placeholder="Search reference #, submitter, beneficiary, amount..."
 					bind:value={searchQuery}
-					class="w-full pl-9.5 pr-8 py-2 text-xs rounded-xl border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground shadow-xs"
+					class="h-9 w-full pl-9.5 pr-8 text-xs rounded-xl border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground shadow-xs"
 				/>
 				{#if searchQuery}
 					<button
@@ -1682,198 +1727,202 @@
 		</Alert.Root>
 	{/if}
 
-	<!-- Category Segment Tabs -->
-	<div class="flex items-center gap-2 overflow-x-auto pb-1 border-b border-border/80 scrollbar-none">
-		<button
-			onclick={() => switchTab('all')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'all'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<span>All Categories</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'all' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().total}
-			</span>
-		</button>
+	<!-- Category Segment Tabs (Two Balanced Rows) -->
+	<div class="space-y-2 pb-3 border-b border-border/80">
+		<div class="flex flex-wrap items-center gap-2">
+			<button
+				onclick={() => switchTab('all')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'all'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<span>All Categories</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'all' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().total}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('expenses')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'expenses'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Wallet class="h-3.5 w-3.5 text-blue-500" />
-			<span>Payment Vouchers</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'expenses' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().expenses}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('expenses')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'expenses'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Wallet class="h-3.5 w-3.5 text-blue-500" />
+				<span>Payment Vouchers</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'expenses' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().expenses}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('journals')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'journals'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<BookOpen class="h-3.5 w-3.5 text-indigo-500" />
-			<span>Party Transfers</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'journals' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().journals}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('journals')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'journals'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<BookOpen class="h-3.5 w-3.5 text-indigo-500" />
+				<span>Party Transfers</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'journals' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().journals}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('supplier_settlements')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'supplier_settlements'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Coins class="h-3.5 w-3.5 text-amber-500" />
-			<span>Supplier Deposits & Settlements</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'supplier_settlements' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().supplierSettlements}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('supplier_settlements')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'supplier_settlements'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Coins class="h-3.5 w-3.5 text-amber-500" />
+				<span>Supplier Deposits & Settlements</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'supplier_settlements' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().supplierSettlements}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('purchase_returns')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'purchase_returns'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<ArrowDownLeft class="h-3.5 w-3.5 text-orange-500" />
-			<span>Purchase Returns</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'purchase_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().purchaseReturns}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('purchase_returns')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'purchase_returns'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<ArrowDownLeft class="h-3.5 w-3.5 text-orange-500" />
+				<span>Purchase Returns</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'purchase_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().purchaseReturns}
+				</span>
+			</button>
+		</div>
 
-		<button
-			onclick={() => switchTab('sales_returns')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'sales_returns'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<ArrowUpRight class="h-3.5 w-3.5 text-emerald-500" />
-			<span>Sales Returns</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'sales_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().salesReturns}
-			</span>
-		</button>
+		<div class="flex flex-wrap items-center gap-2">
+			<button
+				onclick={() => switchTab('sales_returns')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'sales_returns'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<ArrowUpRight class="h-3.5 w-3.5 text-emerald-500" />
+				<span>Sales Returns</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'sales_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().salesReturns}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('transactions')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'transactions'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Receipt class="h-3.5 w-3.5 text-purple-500" />
-			<span>Treasury Txns</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'transactions' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().transactions}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('transactions')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'transactions'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Receipt class="h-3.5 w-3.5 text-purple-500" />
+				<span>Treasury Txns</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'transactions' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().transactions}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('headers')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'headers'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Layers class="h-3.5 w-3.5" />
-			<span>Payment Headers</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'headers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().headers}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('headers')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'headers'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Layers class="h-3.5 w-3.5" />
+				<span>Payment Headers</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'headers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().headers}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('agents')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'agents'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<UserCheck class="h-3.5 w-3.5" />
-			<span>Agents</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'agents' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().agents}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('agents')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'agents'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<UserCheck class="h-3.5 w-3.5" />
+				<span>Agents</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'agents' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().agents}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('suppliers')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'suppliers'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Users class="h-3.5 w-3.5" />
-			<span>Suppliers</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'suppliers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().suppliers}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('suppliers')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'suppliers'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Users class="h-3.5 w-3.5" />
+				<span>Suppliers</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'suppliers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().suppliers}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('banks')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'banks'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Building class="h-3.5 w-3.5" />
-			<span>Banks</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'banks' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().banks}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('banks')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'banks'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Building class="h-3.5 w-3.5" />
+				<span>Banks</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'banks' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().banks}
+				</span>
+			</button>
 
-		<button
-			onclick={() => switchTab('accounts')}
-			class={[
-				'px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shrink-0',
-				activeTab === 'accounts'
-					? 'bg-primary text-primary-foreground shadow-xs'
-					: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-			].join(' ')}
-		>
-			<Landmark class="h-3.5 w-3.5" />
-			<span>Cash Accounts</span>
-			<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'accounts' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-				{counts().accounts}
-			</span>
-		</button>
+			<button
+				onclick={() => switchTab('accounts')}
+				class={[
+					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
+					activeTab === 'accounts'
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+				].join(' ')}
+			>
+				<Landmark class="h-3.5 w-3.5" />
+				<span>Cash Accounts</span>
+				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'accounts' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
+					{counts().accounts}
+				</span>
+			</button>
+		</div>
 	</div>
 
 	<!-- Master Checkbox & Quick Selection Counter Bar -->
@@ -1916,9 +1965,27 @@
 				<ListChecks class="h-8 w-8" />
 			</div>
 			<div class="space-y-1.5 max-w-sm">
-				<p class="text-base font-bold text-foreground">Zero Pending Approvals</p>
+				<p class="text-base font-bold text-foreground">
+					{#if statusFilter === 'rejected_today'}
+						No Requests Rejected Today
+					{:else if statusFilter === 'rejected_all'}
+						No Rejected History Found
+					{:else if statusFilter === 'approved_today'}
+						No Requests Approved Today
+					{:else if statusFilter === 'approved_all'}
+						No Approved History Found
+					{:else}
+						Zero Pending Approvals
+					{/if}
+				</p>
 				<p class="text-xs text-muted-foreground leading-relaxed">
-					All financial transactions, payment vouchers, and master registrations are fully reconciled and up-to-date.
+					{#if statusFilter === 'rejected_today' || statusFilter === 'rejected_all'}
+						There are no rejected approval requests matching the current date and search filters.
+					{:else if statusFilter === 'approved_today' || statusFilter === 'approved_all'}
+						There are no approved requests matching the current date and search filters.
+					{:else}
+						All financial transactions, payment vouchers, and master registrations are fully reconciled and up-to-date.
+					{/if}
 				</p>
 			</div>
 			{#if statusFilter !== 'pending' || datePreset !== 'all' || searchQuery}
@@ -2181,7 +2248,7 @@
 										Pending Approval
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(expense.status)}`}>
 										{expense.status}
 									</span>
 								{/if}
@@ -2297,7 +2364,7 @@
 										Pending Review
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(txn.status)}`}>
 										{txn.status}
 									</span>
 								{/if}
@@ -2416,7 +2483,7 @@
 										Pending Approval
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(journal.status)}`}>
 										{journal.status}
 									</span>
 								{/if}
@@ -2554,7 +2621,7 @@
 										Pending Review
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(item.status)}`}>
 										{item.status}
 									</span>
 								{/if}
@@ -2675,7 +2742,7 @@
 										Pending Review
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(pr.status)}`}>
 										{pr.status}
 									</span>
 								{/if}
@@ -2788,7 +2855,7 @@
 										Pending Review
 									</span>
 								{:else}
-									<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(sr.status)}`}>
 										{sr.status}
 									</span>
 								{/if}

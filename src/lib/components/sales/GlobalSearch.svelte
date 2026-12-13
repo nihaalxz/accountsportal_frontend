@@ -154,7 +154,7 @@
 							<div class="divide-y divide-border/60 bg-muted/20 border border-border rounded-xl overflow-hidden">
 								{#each customers as c}
 									<a
-										href={`/sales/ledger?headId=${c.id}`}
+										href={`/sales/ledger?headId=${c.id}&type=${encodeURIComponent((c.type ?? 'customer').toLowerCase())}`}
 										onclick={onClose}
 										class="w-full text-left p-3 hover:bg-muted/40 transition-colors flex justify-between items-center text-xs block"
 									>

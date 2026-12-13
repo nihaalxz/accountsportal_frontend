@@ -10,6 +10,9 @@
 		if (norm === 'admin' || norm === 'operational_admin') return 'Ops Administrator';
 		if (norm === 'receptionist') return 'Receptionist';
 		if (norm === 'operations' || norm === 'operational_staff' || norm === 'staff') return 'Ops Staff';
+		if (norm === 'hr_admin') return 'HR Admin';
+		if (norm === 'hr_manager') return 'HR Manager';
+		if (norm === 'hr_viewer') return 'HR Viewer';
 		return r;
 	}
 </script>

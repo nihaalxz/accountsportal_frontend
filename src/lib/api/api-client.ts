@@ -50,6 +50,8 @@ export interface RequestOptions extends RequestInit {
 	idempotencyKey?: string;
 	/** Timeout value in milliseconds */
 	timeoutMs?: number;
+	/** Skip the short-lived GET response cache */
+	noCache?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +65,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 		skipRefresh = false,
 		idempotencyKey,
 		timeoutMs = 15000, // 15 seconds default timeout
+		noCache = false,
 		headers,
 		signal,
 		...rest
@@ -71,7 +74,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 	const method = (rest.method || 'GET').toUpperCase();
 	const cacheKey = `${method}:${path}:${JSON.stringify(params || {})}`;
 
-	if (method === 'GET') {
+	if (method === 'GET' && !noCache) {
 		const cached = _getCache[cacheKey];
 		if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
 			return cached.data as T;
@@ -210,9 +213,9 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 
 	const dataPromise = (isJson ? response.json() : response.text()) as Promise<T>;
 	return dataPromise.then((data) => {
-		if (method === 'GET') {
+		if (method === 'GET' && !noCache) {
 			_getCache[cacheKey] = { data, timestamp: Date.now() };
-		} else {
+		} else if (method !== 'GET') {
 			for (const k in _getCache) {
 				delete _getCache[k];
 			}

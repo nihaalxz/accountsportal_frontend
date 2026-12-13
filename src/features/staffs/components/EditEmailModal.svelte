@@ -33,6 +33,7 @@
 	function portalTitle(p: PortalType): string {
 		if (p === 'accounts') return 'Accounts Portal';
 		if (p === 'sales') return 'Sales Portal';
+		if (p === 'hr') return 'HR Portal';
 		return 'Operational Portal';
 	}
 

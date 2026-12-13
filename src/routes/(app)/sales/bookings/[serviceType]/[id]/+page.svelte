@@ -1823,6 +1823,56 @@
 				</div>
 			</div>
 
+			{#if serviceType === 'other-services' || sd.documents?.length}
+				<div class="bg-card border border-border rounded-2xl p-5 space-y-3 mt-4">
+					<h2 class="text-sm font-bold text-foreground flex items-center gap-2">
+						<FileText class="h-4 w-4 text-primary" /> Supporting Documents ({sd.documents?.length ?? 0})
+					</h2>
+					{#if sd.documents?.length}
+						<div class="space-y-2 text-xs">
+							{#each sd.documents as doc (doc.id ?? doc.documentPath)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/20 px-3 py-2">
+									<div class="flex items-center gap-2 min-w-0">
+										<span class="px-2 py-0.5 rounded bg-primary/10 text-primary text-[11px] font-semibold shrink-0">
+											{doc.documentType || 'Document'}
+										</span>
+										<span class="font-medium text-foreground truncate max-w-[220px] sm:max-w-[360px]" title={doc.fileName || doc.documentPath}>
+											{doc.fileName || doc.documentPath?.split('/').pop() || 'Document'}
+										</span>
+										{#if doc.fileSizeBytes}
+											<span class="font-mono text-[11px] text-muted-foreground shrink-0">
+												({doc.fileSizeBytes < 1024 * 1024 ? `${(doc.fileSizeBytes / 1024).toFixed(1)} KB` : `${(doc.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB`})
+											</span>
+										{/if}
+									</div>
+									<div class="flex items-center gap-2 shrink-0">
+										<a
+											href={getSalesPortalFileUrl(doc.documentPath)}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all cursor-pointer inline-flex items-center gap-1"
+										>
+											<Eye class="h-3 w-3" />
+											<span>View</span>
+										</a>
+										<a
+											href={getSalesPortalFileUrl(doc.documentPath)}
+											download={doc.fileName || undefined}
+											class="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all cursor-pointer inline-flex items-center gap-1"
+										>
+											<Download class="h-3 w-3" />
+											<span>Download</span>
+										</a>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{:else}
+						<p class="text-xs text-muted-foreground italic">No supporting documents attached to this booking.</p>
+					{/if}
+				</div>
+			{/if}
+
 		<!-- ─── FINANCIAL TAB ────────────────────────────────────────────────── -->
 		{:else if activeTab === 'financial'}
 			<div class="bg-card border border-border rounded-2xl p-5 space-y-4">

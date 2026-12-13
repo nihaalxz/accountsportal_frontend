@@ -1,18 +1,62 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import { currentUser, updateCurrentUserProfile } from '$lib/stores/auth';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { toast } from '$lib/stores/toast';
 	import { apiFetch } from '$lib/api/api-client';
-	import { Camera, Key, Save, RefreshCw, User } from 'lucide-svelte';
+	import { getMySalaryWallet } from '$features/payroll/services/payroll-api';
+	import type { SelfSalaryWalletResponse } from '$features/payroll/types';
+	import SalaryWalletView from '$features/payroll/components/SalaryWalletView.svelte';
+	import { Camera, Key, Save, RefreshCw, User, Wallet } from 'lucide-svelte';
 
 	let previewUrl = $state<string | null>(null);
 	let currentPassword = $state('');
 	let newPassword = $state('');
 	let confirmPassword = $state('');
-	
+
 	let isSaving = $state(false);
 	let fileInputRef = $state<HTMLInputElement | null>(null);
+
+	// Salary Wallet state
+	let salaryWallet = $state<SelfSalaryWalletResponse | null>(null);
+	let isLoadingSalary = $state(false);
+	let salaryError = $state('');
+	let salaryFilterMonth = $state('');
+	let salaryFilterYear = $state('');
+	let salaryFilterType = $state('');
+
+	let activeTab = $derived<'account' | 'salary'>(
+		$page.url.searchParams.get('tab') === 'salary' ? 'salary' : 'account'
+	);
+
+	function handleTabChange(tab: 'account' | 'salary') {
+		const params = new URLSearchParams($page.url.searchParams);
+		params.set('tab', tab);
+		goto(`?${params.toString()}`, { replaceState: true, keepFocus: true });
+	}
+
+	async function loadSalaryWallet() {
+		isLoadingSalary = true;
+		salaryError = '';
+		try {
+			salaryWallet = await getMySalaryWallet({
+				month: salaryFilterMonth ? Number(salaryFilterMonth) : null,
+				year: salaryFilterYear ? Number(salaryFilterYear) : null,
+				type: salaryFilterType || undefined
+			});
+		} catch (err: any) {
+			salaryError = err?.message || 'Unable to load salary wallet right now.';
+		} finally {
+			isLoadingSalary = false;
+		}
+	}
+
+	onMount(() => {
+		loadSalaryWallet();
+	});
 
 	// Derive user initials dynamically for avatar fallback
 	const userInitials = $derived(() => {
@@ -104,14 +148,53 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div class="flex flex-col gap-1">
-		<h1 class="text-xl font-bold text-foreground flex items-center gap-2">
-			<User class="h-5 w-5 text-primary" /> My Profile
-		</h1>
-		<p class="text-xs text-muted-foreground">Manage your personal account settings, profile picture, and login credentials.</p>
+	<!-- Profile Header Summary Card -->
+	<div class="bg-card border border-border rounded-2xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center gap-5">
+		<div class="flex items-center gap-4">
+			{#if previewUrl}
+				<img src={previewUrl} class="h-16 w-16 rounded-full object-cover border border-primary/20 shadow-sm shrink-0" alt="Avatar Preview" />
+			{:else if $currentUser?.profilePicture}
+				<img src={$currentUser.profilePicture} class="h-16 w-16 rounded-full object-cover border border-primary/20 shadow-sm shrink-0" alt="Current Avatar" />
+			{:else}
+				<div class="h-16 w-16 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xl border border-primary/20 shadow-sm shrink-0">
+					{userInitials()}
+				</div>
+			{/if}
+			<div class="space-y-1">
+				<div class="flex flex-wrap items-center gap-2">
+					<h1 class="text-xl font-bold text-foreground">{$currentUser?.name || 'My Profile'}</h1>
+					<span class="inline-flex text-[10px] uppercase tracking-wider font-bold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full">
+						{($currentUser?.userType || '').replace(/_/g, ' ')}
+					</span>
+				</div>
+				<p class="text-xs text-muted-foreground">{$currentUser?.email}</p>
+			</div>
+		</div>
 	</div>
 
+	<!-- Profile Navigation Tabs -->
+	<div class="border-b border-border overflow-x-auto">
+		<nav class="flex gap-6 -mb-[1px] min-w-max">
+			<button
+				type="button"
+				onclick={() => handleTabChange('account')}
+				class="pb-3 text-sm font-medium transition-colors border-b-2 flex items-center gap-2 focus:outline-none cursor-pointer {activeTab === 'account' ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}"
+			>
+				<User class="h-4 w-4" />
+				<span>Account & Security</span>
+			</button>
+			<button
+				type="button"
+				onclick={() => handleTabChange('salary')}
+				class="pb-3 text-sm font-medium transition-colors border-b-2 flex items-center gap-2 focus:outline-none cursor-pointer {activeTab === 'salary' ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}"
+			>
+				<Wallet class="h-4 w-4" />
+				<span>Salary Wallet & Statement</span>
+			</button>
+		</nav>
+	</div>
+
+	{#if activeTab === 'account'}
 	<div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
 		<!-- Left: Avatar Upload card -->
 		<div class="bg-card border border-border rounded-2xl p-6 shadow-xs flex flex-col items-center justify-center text-center space-y-4">
@@ -215,4 +298,16 @@
 			</form>
 		</div>
 	</div>
+	{:else if activeTab === 'salary'}
+		<SalaryWalletView
+			{salaryWallet}
+			loading={isLoadingSalary}
+			errorMsg={salaryError}
+			userEmail={$currentUser?.email ?? ''}
+			bind:filterMonth={salaryFilterMonth}
+			bind:filterYear={salaryFilterYear}
+			bind:filterType={salaryFilterType}
+			onReload={loadSalaryWallet}
+		/>
+	{/if}
 </div>

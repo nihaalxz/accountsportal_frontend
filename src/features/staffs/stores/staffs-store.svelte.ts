@@ -1,5 +1,5 @@
 import type { StaffUserResponse, PortalType } from '../types/staff-types';
-import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '../api/staffs-api';
+import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff, fetchHrStaff } from '../api/staffs-api';
 
 interface PortalStaffState {
 	data: StaffUserResponse[];
@@ -11,6 +11,7 @@ class StaffsStore {
 	accounts = $state<PortalStaffState>({ data: [], loading: false, error: null });
 	sales = $state<PortalStaffState>({ data: [], loading: false, error: null });
 	operational = $state<PortalStaffState>({ data: [], loading: false, error: null });
+	hr = $state<PortalStaffState>({ data: [], loading: false, error: null });
 
 	async loadAccounts(force = false) {
 		if (this.accounts.loading) return;
@@ -57,10 +58,26 @@ class StaffsStore {
 		}
 	}
 
+	async loadHr(force = false) {
+		if (this.hr.loading) return;
+		if (this.hr.data.length > 0 && !force) return;
+
+		this.hr.loading = true;
+		this.hr.error = null;
+		try {
+			this.hr.data = await fetchHrStaff();
+		} catch (err: any) {
+			this.hr.error = err?.message || 'Unable to load HR staff.';
+		} finally {
+			this.hr.loading = false;
+		}
+	}
+
 	loadPortal(portal: PortalType, force = false) {
 		if (portal === 'accounts') return this.loadAccounts(force);
 		if (portal === 'sales') return this.loadSales(force);
 		if (portal === 'operational') return this.loadOperational(force);
+		if (portal === 'hr') return this.loadHr(force);
 	}
 }
 

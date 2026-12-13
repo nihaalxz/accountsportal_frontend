@@ -179,6 +179,18 @@ export interface StaffWalletStatement {
 	transactions: StaffWalletTransaction[];
 }
 
+export interface SelfSalaryWalletResponse {
+	hasProfile: boolean;
+	profile: StaffWalletSummary | null;
+	transactions: StaffWalletTransaction[];
+}
+
+export interface SalaryWalletFilterParams {
+	month?: number | null;
+	year?: number | null;
+	type?: string;
+}
+
 export interface MonthlyAccrualPreviewItem {
 	salaryProfileId: number;
 	employeeName: string;

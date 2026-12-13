@@ -11,6 +11,8 @@ import type {
 	UpdateSalaryPaymentStatusPayload,
 	StaffWalletsDashboard,
 	StaffWalletStatement,
+	SelfSalaryWalletResponse,
+	SalaryWalletFilterParams,
 	MonthlyAccrualPreviewItem,
 	RunMonthlyAccrualPayload,
 	RunMonthlyAccrualResponse,
@@ -191,6 +193,18 @@ export async function getStaffWalletStatement(
 	if (type && type !== 'all') params.append('type', type);
 	const query = params.toString() ? `?${params.toString()}` : '';
 	return apiFetch<StaffWalletStatement>(`api/Payroll/wallets/${profileId}/statement${query}`, { signal });
+}
+
+export async function getMySalaryWallet(
+	filter?: SalaryWalletFilterParams,
+	signal?: AbortSignal
+): Promise<SelfSalaryWalletResponse> {
+	const params = new URLSearchParams();
+	if (filter?.month) params.set('month', String(filter.month));
+	if (filter?.year) params.set('year', String(filter.year));
+	if (filter?.type) params.set('type', filter.type);
+	const qs = params.toString();
+	return apiFetch<SelfSalaryWalletResponse>(qs ? `api/Payroll/my-wallet?${qs}` : 'api/Payroll/my-wallet', { signal });
 }
 
 export async function previewMonthlyAccrual(

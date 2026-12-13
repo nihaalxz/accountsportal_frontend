@@ -10,6 +10,7 @@
 	import { DateDisplay } from '$lib/components';
 	import { Button } from '$lib/components/ui/button';
 	import { exportToCSV as downloadCSV } from '$lib/utils/csv-exporter';
+	import { previewDocument } from '$lib/utils/preview-document';
 	import {
 		Users,
 		User,
@@ -33,6 +34,9 @@
 		Trash2,
 		AlertTriangle,
 		FileSpreadsheet,
+		FileDown,
+		TrendingUp,
+		TrendingDown,
 		ArrowUpDown,
 		ArrowUp,
 		ArrowDown
@@ -65,6 +69,8 @@
 		customerCount: number;
 		agentCount: number;
 		totalWallet: number;
+		totalPositiveWallet?: number;
+		totalNegativeWallet?: number;
 	}
 
 	interface PagedResponse<T> {
@@ -85,7 +91,9 @@
 		totalCount: 0,
 		customerCount: 0,
 		agentCount: 0,
-		totalWallet: 0
+		totalWallet: 0,
+		totalPositiveWallet: 0,
+		totalNegativeWallet: 0
 	});
 
 	// Filters & Sorting
@@ -105,9 +113,11 @@
 		{ key: 'createdAt', label: 'Created Date' }
 	];
 
+	type BalanceFilter = 'all' | 'positive' | 'negative' | 'zero';
 	let search = $state('');
 	let selectedSalesmanId = $state<string>('all');
 	let selectedType = $state<'all' | 'customer' | 'agent'>('all');
+	let balanceFilter = $state<BalanceFilter>('all');
 	let currentPage = $state(1);
 	let pageSize = $state(25);
 	let totalCount = $state(0);
@@ -125,6 +135,7 @@
 			params.set('sortOrder', sortOrder);
 		}
 		if (selectedType !== 'all') params.set('type', selectedType);
+		if (balanceFilter !== 'all') params.set('balanceFilter', balanceFilter);
 		if (selectedSalesmanId && selectedSalesmanId !== 'all') params.set('salesmanId', selectedSalesmanId);
 		if (search.trim()) params.set('search', search.trim());
 
@@ -171,6 +182,8 @@
 
 	// Metrics derived from authoritative server summary
 	const totalWalletSum = $derived.by(() => summaryStats.totalWallet);
+	const totalPositiveBalance = $derived.by(() => summaryStats.totalPositiveWallet ?? 0);
+	const totalNegativeBalance = $derived.by(() => summaryStats.totalNegativeWallet ?? 0);
 	const customerCount = $derived.by(() => summaryStats.customerCount);
 	const agentCount = $derived.by(() => summaryStats.agentCount);
 	const overallTotalCount = $derived.by(() => summaryStats.totalCount);
@@ -206,6 +219,10 @@
 
 			if (selectedSalesmanId && selectedSalesmanId !== 'all') {
 				params.append('salesmanId', selectedSalesmanId);
+			}
+
+			if (balanceFilter !== 'all') {
+				params.append('balanceFilter', balanceFilter);
 			}
 
 			const res = await apiFetch<PagedResponse<HeadSummary>>(`api/sales-entries/heads?${params.toString()}`);
@@ -255,19 +272,25 @@
 				).length;
 				const agents = items.filter((h) => h.type && h.type.toLowerCase() === 'agent').length;
 				const walletSum = items.reduce((sum, h) => sum + (Number(h.wallet) || 0), 0);
+				const positiveWalletSum = items.reduce((sum, h) => sum + ((Number(h.wallet) || 0) > 0 ? Number(h.wallet) : 0), 0);
+				const negativeWalletSum = items.reduce((sum, h) => sum + ((Number(h.wallet) || 0) < 0 ? Number(h.wallet) : 0), 0);
 
 				summaryStats = {
 					totalCount: total,
 					customerCount: customers,
 					agentCount: agents,
-					totalWallet: walletSum
+					totalWallet: walletSum,
+					totalPositiveWallet: positiveWalletSum,
+					totalNegativeWallet: negativeWalletSum
 				};
 			} else {
 				summaryStats = {
 					totalCount: 0,
 					customerCount: 0,
 					agentCount: 0,
-					totalWallet: 0
+					totalWallet: 0,
+					totalPositiveWallet: 0,
+					totalNegativeWallet: 0
 				};
 			}
 		} catch (fallbackErr) {
@@ -307,6 +330,13 @@
 		fetchHeads();
 	}
 
+	function handleBalanceFilterChange(nextFilter: BalanceFilter) {
+		balanceFilter = nextFilter;
+		currentPage = 1;
+		syncUrlParams();
+		fetchHeads();
+	}
+
 	function handleSort(column: HeadSortField) {
 		if (sortBy === column) {
 			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
@@ -323,6 +353,7 @@
 		search = '';
 		selectedSalesmanId = 'all';
 		selectedType = 'all';
+		balanceFilter = 'all';
 		sortBy = 'createdAt';
 		sortOrder = 'desc';
 		currentPage = 1;
@@ -368,6 +399,18 @@
 		]);
 		downloadCSV(`client_heads_directory_${new Date().toISOString().split('T')[0]}.csv`, headers, rows);
 		toast.success('Client heads exported to CSV.');
+	}
+
+	function handleExportPDF() {
+		previewDocument('report', 'client-heads', {
+			search: search.trim() || undefined,
+			type: selectedType !== 'all' ? selectedType : undefined,
+			salesmanId: selectedSalesmanId !== 'all' ? selectedSalesmanId : undefined,
+			sortBy,
+			sortOrder,
+			balanceFilter: balanceFilter !== 'all' ? balanceFilter : undefined
+		});
+		toast.info('Generating Client Heads PDF report...');
 	}
 
 	// ─── Modal Actions (Master Accountant) ──────────────────────────────────────
@@ -489,6 +532,10 @@
 		if (qType && ['all', 'customer', 'agent'].includes(qType.toLowerCase())) {
 			selectedType = qType.toLowerCase() as 'all' | 'customer' | 'agent';
 		}
+		const qBalance = sp.get('balanceFilter');
+		if (qBalance && ['all', 'positive', 'negative', 'zero'].includes(qBalance.toLowerCase())) {
+			balanceFilter = qBalance.toLowerCase() as BalanceFilter;
+		}
 		const qSearch = sp.get('search');
 		if (qSearch) {
 			search = qSearch;
@@ -547,8 +594,8 @@
 		</div>
 	</div>
 
-	<!-- Top Metric Cards Grid (Matching reports/salesmen & profit-loss) -->
-	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+	<!-- Top Metric Cards Grid (2x3 KPI Cards) -->
+	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
 		<!-- Card 1: Total Client Heads -->
 		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
 			<div class="flex items-center justify-between">
@@ -589,7 +636,57 @@
 			</span>
 		</div>
 
-		<!-- Card 4: Wallet Sum -->
+		<!-- Card 4: Total Positive Balance -->
+		<button
+			type="button"
+			onclick={() => handleBalanceFilterChange(balanceFilter === 'positive' ? 'all' : 'positive')}
+			class={[
+				'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
+				balanceFilter === 'positive'
+					? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-500/5'
+					: 'border-border hover:border-emerald-500/50'
+			].join(' ')}
+		>
+			<div class="flex items-center justify-between">
+				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Positive Balance</span>
+				<div class="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+					<TrendingUp class="h-4 w-4" />
+				</div>
+			</div>
+			<span class="text-lg font-bold font-mono block text-emerald-600 dark:text-emerald-400">
+				<MoneyDisplay amount={totalPositiveBalance} currency="BHD" />
+			</span>
+			<span class="text-[10px] text-muted-foreground block">
+				Advance credit held • Click to filter positive
+			</span>
+		</button>
+
+		<!-- Card 5: Total Negative Balance -->
+		<button
+			type="button"
+			onclick={() => handleBalanceFilterChange(balanceFilter === 'negative' ? 'all' : 'negative')}
+			class={[
+				'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
+				balanceFilter === 'negative'
+					? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5'
+					: 'border-border hover:border-rose-500/50'
+			].join(' ')}
+		>
+			<div class="flex items-center justify-between">
+				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Negative Balance</span>
+				<div class="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+					<TrendingDown class="h-4 w-4" />
+				</div>
+			</div>
+			<span class="text-lg font-bold font-mono block text-rose-600 dark:text-rose-400">
+				<MoneyDisplay amount={totalNegativeBalance} currency="BHD" />
+			</span>
+			<span class="text-[10px] text-muted-foreground block">
+				Receivable debit due • Click to filter negative
+			</span>
+		</button>
+
+		<!-- Card 6: Net Wallet Standing -->
 		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
 			<div class="flex items-center justify-between">
 				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Net Wallet Standing</span>
@@ -601,7 +698,7 @@
 				<MoneyDisplay amount={totalWalletSum} currency="BHD" />
 			</span>
 			<span class="text-[10px] text-muted-foreground block">
-				{totalWalletSum >= 0 ? 'Pre-funded client credit' : 'Net customer receivable debit'}
+				{totalWalletSum >= 0 ? 'Net pre-funded credit (Positive + Negative)' : 'Net receivable debit (Positive + Negative)'}
 			</span>
 		</div>
 	</div>
@@ -640,9 +737,21 @@
 				</button>
 			</div>
 
-			<!-- Salesman Filter & Export Controls -->
-			<div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-				<div class="w-full sm:w-60">
+			<!-- Salesman Filter, Balance Filter & Export Controls -->
+			<div class="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+				<select
+					aria-label="Filter by wallet balance"
+					value={balanceFilter}
+					onchange={(e) => handleBalanceFilterChange(e.currentTarget.value as BalanceFilter)}
+					class="h-9.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+				>
+					<option value="all">All Balances</option>
+					<option value="positive">Positive Balance (+)</option>
+					<option value="negative">Negative Balance (-)</option>
+					<option value="zero">Zero Balance (0.000)</option>
+				</select>
+
+				<div class="w-full sm:w-56">
 					<SearchableSelect
 						options={salesmanOptions}
 						value={selectedSalesmanId}
@@ -660,6 +769,16 @@
 				>
 					<FileSpreadsheet class="h-3.5 w-3.5" />
 					<span>Export CSV</span>
+				</Button>
+
+				<Button
+					variant="default"
+					class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold shrink-0"
+					onclick={handleExportPDF}
+					disabled={loading}
+				>
+					<FileDown class="h-3.5 w-3.5" />
+					<span>Export PDF</span>
 				</Button>
 			</div>
 		</div>
@@ -703,7 +822,7 @@
 					</span>
 				{/if}
 
-				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
+				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 					<Button
 						variant="ghost"
 						size="sm"
@@ -718,7 +837,7 @@
 		</div>
 
 		<!-- Active Filters Chips row -->
-		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
+		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 			<div class="flex flex-wrap items-center gap-2 pt-1 border-t border-border/30 text-[11px]">
 				<span class="text-muted-foreground text-[10px] uppercase font-bold tracking-wider">Active:</span>
 
@@ -757,6 +876,20 @@
 								fetchHeads();
 							}}
 							title="Clear type filter"
+						>
+							<X class="w-3 h-3" />
+						</button>
+					</span>
+				{/if}
+
+				{#if balanceFilter !== 'all'}
+					<span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-medium ${balanceFilter === 'positive' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : balanceFilter === 'negative' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30' : 'bg-muted border-border text-foreground'}`}>
+						Balance: {balanceFilter === 'positive' ? 'Positive (+)' : balanceFilter === 'negative' ? 'Negative (-)' : 'Zero (0.000)'}
+						<button
+							type="button"
+							class="hover:text-destructive transition-colors ml-0.5 cursor-pointer"
+							onclick={() => handleBalanceFilterChange('all')}
+							title="Clear balance filter"
 						>
 							<X class="w-3 h-3" />
 						</button>
@@ -862,7 +995,7 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-border/60">
-						{#each heads as head (head.id)}
+						{#each heads as head (`${(head.type ?? 'customer').toLowerCase()}_${head.id}`)}
 							{@const isAgent = (head.type ?? '').toLowerCase() === 'agent'}
 							<tr class="hover:bg-muted/20 transition-colors group">
 								<!-- ID -->
@@ -989,7 +1122,7 @@
 									<div class="flex items-center justify-center gap-1.5">
 										<!-- View Ledger -->
 										<a
-											href="/sales/ledger?headId={head.id}"
+											href="/sales/ledger?headId={head.id}&type={encodeURIComponent((head.type ?? 'customer').toLowerCase())}"
 											title="Explore Client Ledger"
 											class="h-7.5 w-7.5 rounded-lg border border-border/60 hover:bg-muted text-muted-foreground hover:text-foreground inline-flex items-center justify-center transition-colors cursor-pointer"
 										>
