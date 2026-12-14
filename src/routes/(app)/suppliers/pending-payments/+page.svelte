@@ -9,6 +9,7 @@
 	import { formatDateTime, getBahrainDateString, getBahrainPresetRanges, parseDate } from '$lib/formatters/date';
 	import { exportToCSV } from '$lib/utils/csv-exporter';
 	import { fetchAccountsStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
+	import { resolveSubmittedByName } from '$features/suppliers/payment-submitter';
 	import {
 		Building2,
 		CreditCard,
@@ -138,24 +139,7 @@
 	}
 
 	function getOperatorName(p: SupplierPaymentItem): string {
-		// Operational Portal operators take priority since pending bookings originate from the Operations Portal
-		if (p.requestedByUserId) {
-			const foundOp = opsStaffMap[p.requestedByUserId];
-			if (foundOp) return foundOp;
-		}
-		if (p.requestedByName && !p.requestedByName.toLowerCase().startsWith('user #') && p.requestedByName !== 'Master Accountant') {
-			return p.requestedByName;
-		}
-		if (p.creatorName && !p.creatorName.toLowerCase().startsWith('user #') && p.creatorName !== 'Master Accountant') {
-			return p.creatorName;
-		}
-		if (p.requestedByUserId) {
-			const found = staffMap[p.requestedByUserId];
-			if (found && found !== 'Master Accountant') {
-				return found;
-			}
-		}
-		return p.requestedByUserId === 1 ? 'Admin' : (p.requestedByName || `Operator #${p.requestedByUserId}`);
+		return resolveSubmittedByName(p, staffMap, opsStaffMap);
 	}
 
 	function getApplicationDocNo(p: SupplierPaymentItem): string {
@@ -196,12 +180,9 @@
 			}
 			opsStaffMap = oMap;
 
-			// Populate general staff lookup dictionary
+			// Populate Accounts Portal staff lookup dictionary separately (IDs collide with Operational Portal IDs)
 			const sMap: Record<number, string> = {};
 			for (const u of accStaff || []) {
-				if (u?.id && u?.name) sMap[u.id] = u.name;
-			}
-			for (const u of opsStaff || []) {
 				if (u?.id && u?.name) sMap[u.id] = u.name;
 			}
 			staffMap = sMap;
@@ -213,31 +194,25 @@
 				const items: SupplierPaymentItem[] = [];
 				for (const group of bookingGroupsRes) {
 					for (const p of group.payments || []) {
-						const resolvedOpName = (p.requestedByUserId && oMap[p.requestedByUserId])
-							? oMap[p.requestedByUserId]
-							: (p.requestedByName && p.requestedByName !== 'Master Accountant' ? p.requestedByName : (p.requestedByUserId === 1 ? 'Admin' : `Operator #${p.requestedByUserId}`));
-
-						items.push({
+						const enriched: SupplierPaymentItem = {
 							...p,
 							documentNumber: group.documentNumber || p.documentNumber,
 							applicationDocumentNumber: group.documentNumber,
 							externalReference: group.externalReference || p.externalReference,
-							serviceType: group.serviceType || p.serviceType,
-							requestedByName: resolvedOpName
+							serviceType: group.serviceType || p.serviceType
+						};
+						items.push({
+							...enriched,
+							requestedByName: resolveSubmittedByName(enriched, sMap, oMap)
 						});
 					}
 				}
 				rawPayments = items;
 			} else {
-				rawPayments = (directPaymentsRes || []).map((p) => {
-					const resolvedOpName = (p.requestedByUserId && oMap[p.requestedByUserId])
-						? oMap[p.requestedByUserId]
-						: (p.requestedByName && p.requestedByName !== 'Master Accountant' ? p.requestedByName : (p.requestedByUserId === 1 ? 'Admin' : `Operator #${p.requestedByUserId}`));
-					return {
-						...p,
-						requestedByName: resolvedOpName
-					};
-				});
+				rawPayments = (directPaymentsRes || []).map((p) => ({
+					...p,
+					requestedByName: resolveSubmittedByName(p, sMap, oMap)
+				}));
 			}
 		} catch (err: any) {
 			toast.error(err.message || 'Failed to load pending supplier payments.');
