@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { hasRole } from '$lib/stores/auth';
+	import { setPendingApprovalsCount } from '$lib/stores/nav-badges';
 
 	import { apiFetch } from '$lib/api/api-client';
 	import { Button } from '$lib/components/ui/button';
@@ -24,6 +25,9 @@
 		getSupplierPayments
 	} from '$features/suppliers/api';
 	import { fetchAccountsStaff } from '$features/staffs/api/staffs-api';
+	import { getSalaryPayments, updateSalaryPaymentStatus } from '$features/payroll/services/payroll-api';
+	import type { SalaryPayment } from '$features/payroll/types';
+	import AssignSalaryAccountModal from '$features/payroll/components/AssignSalaryAccountModal.svelte';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import { exportToCSV } from '$lib/utils/csv-exporter';
 	import { previewDocument } from '$lib/utils/preview-document';
@@ -90,6 +94,7 @@
 		expenseDate: string;
 		status: string;
 		notes: string | null;
+		correlationId?: string | null;
 		createdBy: number;
 		createdAt: string;
 		approvedAt?: string | null;
@@ -190,6 +195,8 @@
 	let pendingPurchaseReturns = $state<any[]>([]);
 	let pendingSalesReturns = $state<any[]>([]);
 	let pendingSupplierSettlements = $state<PendingSupplierSettlementItem[]>([]);
+	let pendingSalaryPayouts = $state<SalaryPayment[]>([]);
+	let assignSalaryTarget = $state<SalaryPayment | null>(null);
 	let staffUsers = $state<any[]>([]);
 	let headsList = $state<any[]>([]);
 	let agentsList = $state<any[]>([]);
@@ -243,7 +250,7 @@
 	// Rejection Modal State
 	let rejectionModalOpen = $state(false);
 	let isRejectingModal = $state(false);
-	let rejectionTarget = $state<{ type: 'single-approval' | 'single-expense' | 'single-transaction' | 'single-journal' | 'single-purchase-return' | 'single-sales-return' | 'single-supplier-settlement' | 'bulk'; item?: any } | null>(null);
+	let rejectionTarget = $state<{ type: 'single-approval' | 'single-expense' | 'single-transaction' | 'single-journal' | 'single-purchase-return' | 'single-sales-return' | 'single-supplier-settlement' | 'single-salary-payout' | 'bulk'; item?: any } | null>(null);
 	let rejectionReason = $state('Rejected by Master Accountant');
 
 	const quickRejectionReasons = [
@@ -440,6 +447,7 @@
 				purchaseReturnsRes,
 				salesReturnsRes,
 				supplierPaymentsRes,
+				salaryPaymentsRes,
 				suppliersRes,
 				staffRes,
 				headsRes,
@@ -455,6 +463,7 @@
 				apiFetch<any[]>(`api/purchase-returns?status=${prStatus}`).catch(() => []),
 				apiFetch<any[]>(`api/sales-returns?status=${srStatus}`).catch(() => []),
 				apiFetch<PendingSupplierSettlementItem[]>('api/supplier-payments', { params: { status: spStatus } }).catch(() => []),
+				getSalaryPayments().catch(() => [] as SalaryPayment[]),
 				apiFetch<any[]>('api/supplier').catch(() => []),
 				fetchAccountsStaff().catch(() => []),
 				apiFetch<any>('api/sales-entries/heads?pageSize=500').catch(() => null),
@@ -524,6 +533,14 @@
 				return true;
 			});
 
+			pendingSalaryPayouts = (salaryPaymentsRes || []).filter((p) => {
+				const st = (p.status || '').toLowerCase();
+				if (expStatus === 'pending') return st === 'pendingaccount' || st === 'pending';
+				if (expStatus === 'approved') return st === 'paid';
+				if (expStatus === 'rejected') return st === 'cancelled';
+				return true;
+			});
+
 			suppliersList = Array.isArray(suppliersRes) ? suppliersRes : (suppliersRes as any)?.items || [];
 			staffUsers = staffRes || [];
 			if (headsRes && headsRes.items) headsList = headsRes.items;
@@ -531,6 +548,9 @@
 			categoriesList = headersRes || [];
 			cashAccountsList = cashRes || [];
 			bankAccountsList = banksRes || [];
+			if (statusFilter === 'pending' && datePreset === 'all' && !startDate && !endDate && !searchQuery.trim()) {
+				setPendingApprovalsCount(counts().total);
+			}
 		} catch (err: any) {
 			addToast(err.message || 'Failed to load requests.', 'error');
 		} finally {
@@ -642,6 +662,9 @@
 			// should only appear in the "Treasury Txns" tab, not "Payment Vouchers".
 			const cat = categoriesList.find((c: any) => Number(c.id) === Number(e.expenseCategoryId));
 			if (cat && (cat.category === 'Contra' || cat.name === 'Internal Contra Transfer')) return false;
+			// Exclude salary payout expenses — they appear in the dedicated "Salary Payouts" section.
+			if (e.correlationId && e.correlationId.startsWith('SalaryPayout_')) return false;
+			if (cat && cat.name === 'Staff Salary') return false;
 
 			const dt = useRejectedDate
 				? (e.rejectedAt || e.createdAt || e.expenseDate)
@@ -773,6 +796,34 @@
 		});
 	});
 
+	const filteredSalaryPayouts = $derived(() => {
+		const useUpdatedDate =
+			statusFilter === 'approved_today' ||
+			statusFilter === 'approved_all' ||
+			statusFilter === 'rejected_today' ||
+			statusFilter === 'rejected_all';
+		return pendingSalaryPayouts.filter((sp) => {
+			const dt = useUpdatedDate
+				? (sp.updatedAt || sp.paymentDate || sp.createdAt)
+				: (sp.paymentDate || sp.createdAt);
+			if (!isWithinDateRange(dt)) return false;
+			if (searchQuery.trim()) {
+				const channel = sp.bankAccountName || sp.cashAccountName || sp.paymentMethod || '';
+				const match =
+					matchesSearch(String(sp.id)) ||
+					matchesSearch(sp.employeeName) ||
+					matchesSearch(sp.employeeCode) ||
+					matchesSearch(sp.portalType) ||
+					matchesSearch(sp.transactionReference) ||
+					matchesSearch(channel) ||
+					matchesSearch(sp.remarks) ||
+					matchesSearch(String(sp.netSalary));
+				if (!match) return false;
+			}
+			return true;
+		});
+	});
+
 	// Visible keys derivation based on active tab and filtered results
 	const visibleKeys = $derived(() => {
 		const keys: string[] = [];
@@ -823,6 +874,12 @@
 		if (activeTab === 'all' || activeTab === 'supplier_settlements') {
 			for (const sp of filteredSupplierSettlements()) {
 				keys.push(`supplier_settlement-${sp.id}`);
+			}
+		}
+
+		if (activeTab === 'all' || activeTab === 'salary_payouts') {
+			for (const sal of filteredSalaryPayouts()) {
+				keys.push(`salary_payout-${sal.id}`);
 			}
 		}
 
@@ -880,7 +937,16 @@
 		const purchaseReturnsCount = filteredPurchaseReturns().length;
 		const salesReturnsCount = filteredSalesReturns().length;
 		const supplierSettlementsCount = filteredSupplierSettlements().length;
-		const total = filteredApprovals().length + expensesCount + transactionsCount + journalsCount + purchaseReturnsCount + salesReturnsCount + supplierSettlementsCount;
+		const salaryPayoutsCount = filteredSalaryPayouts().length;
+		const total =
+			filteredApprovals().length +
+			expensesCount +
+			transactionsCount +
+			journalsCount +
+			purchaseReturnsCount +
+			salesReturnsCount +
+			supplierSettlementsCount +
+			salaryPayoutsCount;
 
 		// Calculate total financial amount across pending financial requests
 		const financialTotal = 
@@ -889,7 +955,8 @@
 			filteredJournals().reduce((sum, j) => sum + (j.amount || 0), 0) +
 			filteredPurchaseReturns().reduce((sum, pr) => sum + (pr.amount || 0), 0) +
 			filteredSalesReturns().reduce((sum, sr) => sum + (sr.amount || 0), 0) +
-			filteredSupplierSettlements().reduce((sum, sp) => sum + (sp.amount || 0), 0);
+			filteredSupplierSettlements().reduce((sum, sp) => sum + (sp.amount || 0), 0) +
+			filteredSalaryPayouts().reduce((sum, sal) => sum + (sal.netSalary || 0), 0);
 
 		return {
 			total,
@@ -904,9 +971,26 @@
 			purchaseReturns: purchaseReturnsCount,
 			salesReturns: salesReturnsCount,
 			supplierSettlements: supplierSettlementsCount,
+			salaryPayouts: salaryPayoutsCount,
 			financialTotal
 		};
 	});
+
+	const categoryTabs = $derived([
+		{ id: 'all', label: 'All Categories', icon: ListChecks, iconColor: '', count: counts().total, wide: true },
+		{ id: 'salary_payouts', label: 'Salary Payouts', icon: Users, iconColor: 'text-violet-500', count: counts().salaryPayouts, wide: false },
+		{ id: 'expenses', label: 'Payment Vouchers', icon: Wallet, iconColor: 'text-blue-500', count: counts().expenses, wide: false },
+		{ id: 'journals', label: 'Party Transfers', icon: BookOpen, iconColor: 'text-indigo-500', count: counts().journals, wide: false },
+		{ id: 'supplier_settlements', label: 'Supplier Deposits & Settlements', icon: Coins, iconColor: 'text-amber-500', count: counts().supplierSettlements, wide: true },
+		{ id: 'purchase_returns', label: 'Purchase Returns', icon: ArrowDownLeft, iconColor: 'text-orange-500', count: counts().purchaseReturns, wide: false },
+		{ id: 'sales_returns', label: 'Sales Returns', icon: ArrowUpRight, iconColor: 'text-emerald-500', count: counts().salesReturns, wide: false },
+		{ id: 'transactions', label: 'Treasury Txns', icon: Receipt, iconColor: 'text-purple-500', count: counts().transactions, wide: false },
+		{ id: 'headers', label: 'Payment Headers', icon: Layers, iconColor: '', count: counts().headers, wide: false },
+		{ id: 'agents', label: 'Agents', icon: UserCheck, iconColor: '', count: counts().agents, wide: false },
+		{ id: 'suppliers', label: 'Suppliers', icon: Users, iconColor: '', count: counts().suppliers, wide: false },
+		{ id: 'banks', label: 'Banks', icon: Building, iconColor: '', count: counts().banks, wide: false },
+		{ id: 'accounts', label: 'Cash Accounts', icon: Landmark, iconColor: '', count: counts().accounts, wide: false }
+	]);
 
 	// CSV Export Handler
 	function exportCurrentToCSV() {
@@ -952,6 +1036,25 @@
 						p.reviewedAt ? formatDateTime(p.reviewedAt) : '—'
 					]);
 				}
+			}
+		}
+
+		if (activeTab === 'all' || activeTab === 'salary_payouts') {
+			for (const sal of filteredSalaryPayouts()) {
+				const ch = sal.bankAccountName || sal.cashAccountName || sal.paymentMethod || 'Unassigned';
+				rows.push([
+					'SALARY PAYOUT',
+					`SALPAY-${sal.id}`,
+					`${sal.employeeName} (${sal.employeeCode})`,
+					sal.netSalary.toFixed(3),
+					ch,
+					`${sal.payoutType || 'SalaryPayout'} - ${String(sal.payrollMonth).padStart(2, '0')}/${sal.payrollYear}${sal.remarks ? ` (${sal.remarks})` : ''}`,
+					getUserLabel(sal.paidByUserId),
+					formatDateTime(sal.paymentDate || sal.createdAt),
+					sal.status.toUpperCase(),
+					sal.status === 'Paid' ? 'Master Accountant' : '—',
+					'—'
+				]);
 			}
 		}
 
@@ -1154,6 +1257,12 @@
 		rejectionModalOpen = true;
 	}
 
+	function openRejectModalForSalaryPayoutItem(item: SalaryPayment) {
+		rejectionTarget = { type: 'single-salary-payout', item };
+		rejectionReason = 'Rejected by Master Accountant';
+		rejectionModalOpen = true;
+	}
+
 	function openBulkRejectModal() {
 		if (selectedKeys.length === 0) return;
 		rejectionTarget = { type: 'bulk' };
@@ -1240,6 +1349,19 @@
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
+			} else if (rejectionTarget.type === 'single-salary-payout' && rejectionTarget.item) {
+				const item = rejectionTarget.item as SalaryPayment;
+				processingId = `salary_payout-${item.id}`;
+				try {
+					await updateSalaryPaymentStatus(item.id, {
+						status: 'Cancelled',
+						remarks: rejectionReason || 'Rejected by Master Accountant'
+					});
+					addToast(`Salary payout for ${item.employeeName} rejected.`, 'success');
+					await loadAllPending();
+				} catch (err: any) {
+					addToast(err.message || 'Rejection failed.', 'error');
+				}
 			} else if (rejectionTarget.type === 'bulk') {
 				isBulkProcessing = true;
 				let successCount = 0;
@@ -1278,6 +1400,13 @@
 							const id = parseInt(key.replace('supplier_settlement-', ''), 10);
 							await rejectSupplierPayment(id, rejectionReason || 'Bulk rejected by Master Accountant');
 							successCount++;
+						} else if (key.startsWith('salary_payout-')) {
+							const id = parseInt(key.replace('salary_payout-', ''), 10);
+							await updateSalaryPaymentStatus(id, {
+								status: 'Cancelled',
+								remarks: rejectionReason || 'Bulk rejected by Master Accountant'
+							});
+							successCount++;
 						}
 					} catch (err) {
 						failCount++;
@@ -1312,6 +1441,21 @@
 			await loadAllPending();
 		} catch (err: any) {
 			addToast(err.message || 'Expense approval failed.', 'error');
+		} finally {
+			processingId = null;
+			processingAction = null;
+		}
+	}
+
+	async function handleApproveSalaryPayout(payout: SalaryPayment) {
+		processingId = `salary_payout-${payout.id}`;
+		processingAction = 'approve';
+		try {
+			await updateSalaryPaymentStatus(payout.id, { status: 'Paid' });
+			addToast(`Salary payout for ${payout.employeeName} approved and paid.`, 'success');
+			await loadAllPending();
+		} catch (err: any) {
+			addToast(err.message || 'Salary payout approval failed.', 'error');
 		} finally {
 			processingId = null;
 			processingAction = null;
@@ -1458,6 +1602,15 @@
 						const sp = pendingSupplierSettlements.find((s) => s.id === id);
 						await approveSupplierPayment(id, sp?.rowVersion);
 						successCount++;
+					} else if (key.startsWith('salary_payout-')) {
+						const id = parseInt(key.replace('salary_payout-', ''), 10);
+						const sal = pendingSalaryPayouts.find((p) => p.id === id);
+						if (sal && sal.status === 'Pending') {
+							await updateSalaryPaymentStatus(id, { status: 'Paid' });
+							successCount++;
+						} else {
+							failCount++;
+						}
 					}
 				} catch (err) {
 					failCount++;
@@ -1491,31 +1644,31 @@
 	<title>Pending Approvals — Accounts Portal</title>
 </svelte:head>
 
-<div class="space-y-6 pb-24 font-sans max-w-7xl mx-auto">
+<div class="space-y-3 pb-24 font-sans max-w-7xl mx-auto">
 	<!-- Top Executive Header & Action Hub -->
-	<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-card border border-border/80 rounded-3xl p-6 shadow-xs relative overflow-hidden">
-		<div class="space-y-1.5 z-10">
-			<div class="flex items-center gap-2.5 flex-wrap">
-				<div class="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 border border-amber-500/20 flex items-center justify-center shadow-xs">
-					<CheckSquare class="h-5 w-5" />
+	<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-card border border-border/80 rounded-2xl px-4 py-3 shadow-xs relative overflow-hidden">
+		<div class="space-y-0.5 min-w-0 z-10">
+			<div class="flex items-center gap-2 flex-wrap">
+				<div class="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20 flex items-center justify-center shrink-0">
+					<CheckSquare class="h-4 w-4" />
 				</div>
-				<h1 class="text-xl font-bold tracking-tight text-foreground">
+				<h1 class="text-base sm:text-lg font-bold tracking-tight text-foreground leading-tight">
 					Approvals Command Center
 				</h1>
-				<Badge variant="outline" class="bg-primary/5 text-primary border-primary/20 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">
+				<Badge variant="outline" class="bg-primary/5 text-primary border-primary/20 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0 rounded-full">
 					Master Accountant
 				</Badge>
 			</div>
-			<p class="text-xs text-muted-foreground max-w-2xl leading-relaxed">
-				Centralized multi-channel verification hub. Authorize, review, or dispute entity master registrations, party transfers, supplier returns, and payment vouchers.
+			<p class="text-[11px] text-muted-foreground leading-snug truncate">
+				Centralized verification hub for registrations, party transfers, supplier returns, and payment vouchers.
 			</p>
 		</div>
 
-		<div class="flex flex-wrap items-center gap-2.5 z-10 shrink-0">
+		<div class="flex flex-wrap items-center gap-2 z-10 shrink-0">
 			<Button
 				variant="outline"
 				size="sm"
-				class="h-9 px-3.5 rounded-xl cursor-pointer flex items-center gap-2 text-xs font-semibold hover:border-emerald-500/30 hover:bg-emerald-500/5 transition-all shadow-xs"
+				class="h-8 px-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:border-emerald-500/30 hover:bg-emerald-500/5 transition-all shadow-xs"
 				onclick={exportCurrentToCSV}
 				disabled={loading || counts().total === 0}
 			>
@@ -1526,7 +1679,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				class="h-9 px-3.5 rounded-xl cursor-pointer flex items-center gap-2 text-xs font-semibold hover:border-blue-500/30 hover:bg-blue-500/5 transition-all shadow-xs"
+				class="h-8 px-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:border-blue-500/30 hover:bg-blue-500/5 transition-all shadow-xs"
 				onclick={exportCurrentToPDF}
 				disabled={loading || isExportingPdf || counts().total === 0}
 			>
@@ -1537,7 +1690,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				class="h-9 px-3.5 rounded-xl cursor-pointer flex items-center gap-2 text-xs font-semibold hover:bg-muted/60 transition-all shadow-xs"
+				class="h-8 px-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:bg-muted/60 transition-all shadow-xs"
 				onclick={loadAllPending}
 				disabled={loading || isBulkProcessing}
 			>
@@ -1548,111 +1701,62 @@
 	</div>
 
 	<!-- Refined Filter Panel -->
-	<div class="bg-card border border-border rounded-3xl p-5 shadow-xs space-y-4">
+	<div class="bg-card border border-border rounded-2xl px-4 py-3 shadow-xs space-y-2.5">
 		<!-- First Row: Status Segmentation -->
-		<div class="space-y-1.5">
-			<span class="text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center gap-1.5">
-				<Filter class="h-3 w-3 text-primary" />
-				Audit Status Scope
+		<div class="flex flex-wrap items-center gap-2.5 pt-0.5">
+			<span class="text-xs uppercase font-bold text-muted-foreground tracking-wider flex items-center gap-1.5 shrink-0">
+				<Filter class="h-3.5 w-3.5 text-primary" />
+				<span>Status</span>
 			</span>
-			<div class="flex flex-wrap items-center bg-muted/40 p-1 rounded-xl border border-border/80 gap-1 w-fit max-w-full">
-				<button
-					onclick={() => handleStatusFilterChange('pending')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'pending'
-							? 'bg-amber-500 text-white shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<Clock class="h-3.5 w-3.5" />
-					<span>Pending Review</span>
-					{#if statusFilter === 'pending' && counts().total > 0}
-						<span class="px-1.5 py-0.2 bg-white/20 text-white rounded text-[10px] font-bold">
-							{counts().total}
-						</span>
-					{/if}
-				</button>
-
-				<button
-					onclick={() => handleStatusFilterChange('approved_today')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'approved_today'
-							? 'bg-emerald-600 text-white shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<CheckCircle2 class="h-3.5 w-3.5" />
-					<span>Approved Today</span>
-				</button>
-
-				<button
-					onclick={() => handleStatusFilterChange('approved_all')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'approved_all'
-							? 'bg-emerald-700 text-white shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<Check class="h-3.5 w-3.5" />
-					<span>All Approved History</span>
-				</button>
-
-				<button
-					onclick={() => handleStatusFilterChange('rejected_today')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'rejected_today'
-							? 'bg-rose-600 text-white shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<XCircle class="h-3.5 w-3.5" />
-					<span>Rejected Today</span>
-				</button>
-
-				<button
-					onclick={() => handleStatusFilterChange('rejected_all')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'rejected_all'
-							? 'bg-rose-700 text-white shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<X class="h-3.5 w-3.5" />
-					<span>All Rejected History</span>
-				</button>
-
-				<button
-					onclick={() => handleStatusFilterChange('all')}
-					class={[
-						'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5',
-						statusFilter === 'all'
-							? 'bg-primary text-primary-foreground shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'
-					].join(' ')}
-				>
-					<span>All Statuses</span>
-				</button>
+			<div class="flex flex-wrap items-center bg-muted/40 p-1 rounded-xl border border-border/80 gap-1 max-w-full">
+				{#each [
+					{ id: 'pending', label: 'Pending Review', icon: Clock, activeClass: 'bg-amber-500 text-white shadow-xs' },
+					{ id: 'approved_today', label: 'Approved Today', icon: CheckCircle2, activeClass: 'bg-emerald-600 text-white shadow-xs' },
+					{ id: 'approved_all', label: 'All Approved History', icon: Check, activeClass: 'bg-emerald-700 text-white shadow-xs' },
+					{ id: 'rejected_today', label: 'Rejected Today', icon: XCircle, activeClass: 'bg-rose-600 text-white shadow-xs' },
+					{ id: 'rejected_all', label: 'All Rejected History', icon: X, activeClass: 'bg-rose-700 text-white shadow-xs' },
+					{ id: 'all', label: 'All Statuses', icon: null, activeClass: 'bg-primary text-primary-foreground shadow-xs' }
+				] as opt (opt.id)}
+					<div class="relative inline-flex">
+						<button
+							type="button"
+							onclick={() => handleStatusFilterChange(opt.id as typeof statusFilter)}
+							class={[
+								'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap',
+								statusFilter === opt.id ? opt.activeClass : 'text-muted-foreground hover:text-foreground'
+							].join(' ')}
+						>
+							{#if opt.icon}
+								<opt.icon class="h-3.5 w-3.5 shrink-0" />
+							{/if}
+							<span>{opt.label}</span>
+						</button>
+						{#if opt.id === 'pending' && statusFilter === 'pending' && counts().total > 0}
+							<span
+								title="{counts().total} pending request{counts().total === 1 ? '' : 's'}"
+								class="pointer-events-none absolute -top-2 -right-1.5 z-10 h-5 min-w-5 px-1.5 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center shadow-xs ring-2 ring-background"
+							>
+								{counts().total}
+							</span>
+						{/if}
+					</div>
+				{/each}
 			</div>
 		</div>
 
 		<!-- Second Row: Timeline Scope + Date Filters + Live Search + Reset -->
-		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-border/60">
-			<div class="flex flex-wrap items-center gap-3">
-				<div class="flex items-center gap-2">
-					<label for="timeline-scope" class="text-xs text-muted-foreground font-semibold flex items-center gap-1.5 whitespace-nowrap">
-						<Calendar class="h-3.5 w-3.5 text-primary" />
-						<span>Timeline Scope:</span>
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pt-2.5 border-t border-border/60">
+			<div class="flex flex-wrap items-center gap-2">
+				<div class="flex items-center gap-1.5">
+					<label for="timeline-scope" class="text-[11px] text-muted-foreground font-semibold flex items-center gap-1 whitespace-nowrap">
+						<Calendar class="h-3 w-3 text-primary" />
+						<span>Timeline:</span>
 					</label>
 					<select
 						id="timeline-scope"
 						value={datePreset}
 						onchange={(e) => handleDatePresetChange(e.currentTarget.value as 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom')}
-						class="h-9 min-w-[145px] rounded-xl border border-border bg-background px-2.5 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+						class="h-8 min-w-[125px] rounded-lg border border-border bg-background px-2 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
 					>
 						<option value="all">All Time</option>
 						<option value="today">Today</option>
@@ -1664,22 +1768,22 @@
 						{/if}
 					</select>
 				</div>
-				<div class="flex items-center gap-2">
-					<span class="text-xs text-muted-foreground font-semibold">From:</span>
+				<div class="flex items-center gap-1.5">
+					<span class="text-[11px] text-muted-foreground font-semibold">From:</span>
 					<input
 						type="date"
 						bind:value={startDate}
 						onchange={() => { datePreset = 'custom'; loadAllPending(); }}
-						class="h-9 text-xs px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
+						class="h-8 text-xs px-2 border border-border rounded-lg bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
 					/>
 				</div>
-				<div class="flex items-center gap-2">
-					<span class="text-xs text-muted-foreground font-semibold">To:</span>
+				<div class="flex items-center gap-1.5">
+					<span class="text-[11px] text-muted-foreground font-semibold">To:</span>
 					<input
 						type="date"
 						bind:value={endDate}
 						onchange={() => { datePreset = 'custom'; loadAllPending(); }}
-						class="h-9 text-xs px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
+						class="h-8 text-xs px-2 border border-border rounded-lg bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
 					/>
 				</div>
 				{#if startDate || endDate || searchQuery || statusFilter !== 'pending' || datePreset !== 'all'}
@@ -1687,27 +1791,27 @@
 						variant="ghost"
 						size="sm"
 						onclick={resetFilters}
-						class="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl cursor-pointer flex items-center gap-1.5 border border-border/60"
+						class="h-8 px-2 text-[11px] text-muted-foreground hover:text-foreground rounded-lg cursor-pointer flex items-center gap-1 border border-border/60"
 					>
-						<RotateCcw class="h-3.5 w-3.5" />
-						<span>Reset Filters</span>
+						<RotateCcw class="h-3 w-3" />
+						<span>Reset</span>
 					</Button>
 				{/if}
 			</div>
 
-			<div class="relative min-w-[260px] max-w-md w-full lg:w-auto">
-				<Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+			<div class="relative min-w-[230px] max-w-sm w-full lg:w-auto">
+				<Search class="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
 				<input
 					type="text"
-					placeholder="Search reference #, submitter, beneficiary, amount..."
+					placeholder="Search reference #, submitter, beneficiary..."
 					bind:value={searchQuery}
-					class="h-9 w-full pl-9.5 pr-8 text-xs rounded-xl border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground shadow-xs"
+					class="h-8 w-full pl-8 pr-7 text-xs rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground shadow-xs"
 				/>
 				{#if searchQuery}
 					<button
 						type="button"
 						onclick={() => (searchQuery = '')}
-						class="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+						class="absolute right-2 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
 					>
 						<X class="h-3.5 w-3.5" />
 					</button>
@@ -1727,202 +1831,37 @@
 		</Alert.Root>
 	{/if}
 
-	<!-- Category Segment Tabs (Two Balanced Rows) -->
-	<div class="space-y-2 pb-3 border-b border-border/80">
-		<div class="flex flex-wrap items-center gap-2">
-			<button
-				onclick={() => switchTab('all')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'all'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<span>All Categories</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'all' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().total}
+	<!-- Category Segment Cards -->
+	<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1.5 pb-3 border-b border-border/80">
+		{#each categoryTabs as tab (tab.id)}
+			{@const isActive = activeTab === tab.id}
+			<div class={['relative min-w-0', tab.wide ? 'col-span-2' : ''].join(' ')}>
+				<button
+					type="button"
+					onclick={() => switchTab(tab.id)}
+					class={[
+						'w-full h-full px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 border min-w-0',
+						isActive
+							? 'bg-primary text-primary-foreground border-primary shadow-xs'
+							: 'bg-card text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
+					].join(' ')}
+				>
+					<tab.icon class={['h-4 w-4 shrink-0', isActive ? 'text-primary-foreground' : tab.iconColor].join(' ')} />
+					<span class="truncate">{tab.label}</span>
+				</button>
+				<span
+					title="{tab.count} request{tab.count === 1 ? '' : 's'}"
+					class={[
+						'pointer-events-none absolute -top-2 -right-1.5 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shadow-xs ring-2 ring-background',
+						tab.count > 0
+							? 'bg-amber-500 text-white'
+							: 'bg-muted text-muted-foreground border border-border'
+					].join(' ')}
+				>
+					{tab.count}
 				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('expenses')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'expenses'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Wallet class="h-3.5 w-3.5 text-blue-500" />
-				<span>Payment Vouchers</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'expenses' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().expenses}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('journals')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'journals'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<BookOpen class="h-3.5 w-3.5 text-indigo-500" />
-				<span>Party Transfers</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'journals' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().journals}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('supplier_settlements')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'supplier_settlements'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Coins class="h-3.5 w-3.5 text-amber-500" />
-				<span>Supplier Deposits & Settlements</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'supplier_settlements' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().supplierSettlements}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('purchase_returns')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'purchase_returns'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<ArrowDownLeft class="h-3.5 w-3.5 text-orange-500" />
-				<span>Purchase Returns</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'purchase_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().purchaseReturns}
-				</span>
-			</button>
-		</div>
-
-		<div class="flex flex-wrap items-center gap-2">
-			<button
-				onclick={() => switchTab('sales_returns')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'sales_returns'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<ArrowUpRight class="h-3.5 w-3.5 text-emerald-500" />
-				<span>Sales Returns</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'sales_returns' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().salesReturns}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('transactions')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'transactions'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Receipt class="h-3.5 w-3.5 text-purple-500" />
-				<span>Treasury Txns</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'transactions' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().transactions}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('headers')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'headers'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Layers class="h-3.5 w-3.5" />
-				<span>Payment Headers</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'headers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().headers}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('agents')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'agents'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<UserCheck class="h-3.5 w-3.5" />
-				<span>Agents</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'agents' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().agents}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('suppliers')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'suppliers'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Users class="h-3.5 w-3.5" />
-				<span>Suppliers</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'suppliers' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().suppliers}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('banks')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'banks'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Building class="h-3.5 w-3.5" />
-				<span>Banks</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'banks' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().banks}
-				</span>
-			</button>
-
-			<button
-				onclick={() => switchTab('accounts')}
-				class={[
-					'px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap',
-					activeTab === 'accounts'
-						? 'bg-primary text-primary-foreground shadow-xs'
-						: 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-				].join(' ')}
-			>
-				<Landmark class="h-3.5 w-3.5" />
-				<span>Cash Accounts</span>
-				<span class={`px-1.5 py-0.2 rounded text-[10px] font-mono ${activeTab === 'accounts' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-foreground'}`}>
-					{counts().accounts}
-				</span>
-			</button>
-		</div>
+			</div>
+		{/each}
 	</div>
 
 	<!-- Master Checkbox & Quick Selection Counter Bar -->
@@ -2016,7 +1955,154 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="space-y-4">
+		<div class="space-y-2.5">
+			<!-- 0. Dedicated Section: Salary Payouts (HR -> Accountant Account Assignment -> Master Approval) -->
+			{#if (activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts().length > 0}
+				<div class="space-y-2">
+					<div class="flex items-center justify-between px-1">
+						<div class="flex items-center gap-2">
+							<Users class="h-4 w-4 text-violet-600" />
+							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+								Salary Payouts Queue ({filteredSalaryPayouts().length})
+							</h2>
+						</div>
+						<a
+							href="/payroll/payout-requests"
+							class="text-[11px] font-semibold text-primary hover:underline"
+						>
+							Open Full Payroll Queue &rarr;
+						</a>
+					</div>
+
+					{#each filteredSalaryPayouts() as payout (payout.id)}
+						{@const itemKey = `salary_payout-${payout.id}`}
+						{@const isSelected = selectedKeys.includes(itemKey)}
+						{@const needsAccount = payout.status === 'PendingAccount'}
+						{@const isPendingApproval = payout.status === 'Pending'}
+						{@const channelName = payout.bankAccountName || payout.cashAccountName}
+
+						<div class={[
+							'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
+							isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
+						].join(' ')}>
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+								<div class="flex items-center gap-2.5 flex-wrap">
+									{#if hasRole('master_accountant') && isPendingApproval}
+										<input
+											type="checkbox"
+											checked={isSelected}
+											onchange={() => toggleSelect(itemKey)}
+											class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										/>
+									{/if}
+
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-violet-500/10 text-violet-600 border border-violet-500/20">
+										<Users class="h-3 w-3" />
+										Salary Payout
+									</span>
+
+									<span class="text-xs font-mono font-bold text-foreground">SALPAY-{payout.id}</span>
+
+									{#if needsAccount}
+										<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-blue-500/10 text-blue-600 border border-blue-500/20">
+											Stage 1 · Needs Bank/Cash Account
+										</span>
+									{:else if isPendingApproval}
+										<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+											<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+											Stage 2 · Pending Master Approval
+										</span>
+									{:else}
+										<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(payout.status)}`}>
+											{payout.status}
+										</span>
+									{/if}
+								</div>
+
+								<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+									<span>Payment Date:</span>
+									<span class="font-mono text-foreground font-semibold">{formatDateTime(payout.paymentDate || payout.createdAt)}</span>
+									<span>·</span>
+									<span>{String(payout.payrollMonth).padStart(2, '0')}/{payout.payrollYear}</span>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Staff Member</span>
+									<span class="font-bold text-foreground text-[13px] leading-tight">{payout.employeeName}</span>
+									<span class="block text-[10px] text-muted-foreground font-mono">{payout.employeeCode} · {payout.portalType}</span>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Net Salary Amount</span>
+									<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+										<MoneyDisplay amount={payout.netSalary} />
+									</span>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payment Account</span>
+									{#if channelName}
+										<span class="font-semibold text-foreground">{payout.paymentMethod}: {channelName}</span>
+									{:else}
+										<span class="italic text-blue-600 font-semibold">Awaiting Accountant Selection</span>
+									{/if}
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Type & Remarks</span>
+									<span class="text-foreground font-medium block">
+										{payout.payoutType || 'SalaryPayout'}{payout.remarks ? ` — ${payout.remarks}` : ''}
+									</span>
+								</div>
+							</div>
+
+							{#if (hasRole('accounts') && needsAccount) || (hasRole('master_accountant') && isPendingApproval)}
+								<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40 flex-wrap">
+									{#if hasRole('accounts') && needsAccount}
+										<Button
+											variant="default"
+											size="sm"
+											class="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+											disabled={processingId !== null || isBulkProcessing}
+											onclick={() => (assignSalaryTarget = payout)}
+										>
+											<Landmark class="h-3.5 w-3.5 mr-1.5" />
+											<span>Assign Bank / Cash Account</span>
+										</Button>
+									{/if}
+
+									{#if hasRole('master_accountant') && isPendingApproval}
+										<Button
+											variant="outline"
+											size="sm"
+											class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+											disabled={processingId !== null || isBulkProcessing}
+											onclick={() => openRejectModalForSalaryPayoutItem(payout)}
+										>
+											<X class="h-3.5 w-3.5 mr-1" />
+											<span>Reject</span>
+										</Button>
+										<Button
+											size="sm"
+											class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+											disabled={processingId !== null || isBulkProcessing}
+											onclick={() => handleApproveSalaryPayout(payout)}
+										>
+											{#if processingId === `salary_payout-${payout.id}` && processingAction === 'approve'}
+												<RefreshCw class="h-3.5 w-3.5 mr-1.5 animate-spin" />
+												<span>Approving...</span>
+											{:else}
+												<Check class="h-3.5 w-3.5 mr-1.5" />
+												<span>Approve & Pay</span>
+											{/if}
+										</Button>
+									{/if}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
+
 			<!-- 1. Pending Entity Registrations & Headers -->
 			{#if activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts'}
 				{#each filteredApprovals() as item (item.id)}
@@ -2033,23 +2119,23 @@
 						{@const isSelected = selectedKeys.includes(itemKey)}
 						
 						<div class={[
-							'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+							'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 							isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 						].join(' ')}>
 							<!-- Header Bar -->
-							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-								<div class="flex items-center gap-3 flex-wrap">
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+								<div class="flex items-center gap-2.5 flex-wrap">
 									{#if hasRole('master_accountant') && statusFilter === 'pending'}
 										<input
 											type="checkbox"
 											checked={isSelected}
 											onchange={() => toggleSelect(itemKey)}
-											class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+											class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 										/>
 									{/if}
 
-									<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-blue-500/10 text-blue-600 border border-blue-500/20">
-										<Layers class="h-3.5 w-3.5" />
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-blue-500/10 text-blue-600 border border-blue-500/20">
+										<Layers class="h-3 w-3" />
 										{item.entityType === 'payment_header' ? 'Payment Category Header' : item.entityType.replace('_', ' ')} Registration
 									</span>
 
@@ -2074,7 +2160,7 @@
 									<span class="font-mono">{formatDateTime(item.submittedAt)}</span>
 									<a
 										href={getDetailUrl('approval', item.id)}
-										class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+										class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 									>
 										<span>View Details</span>
 										<ChevronRight class="h-3 w-3" />
@@ -2083,89 +2169,89 @@
 							</div>
 
 							<!-- Details Matrix -->
-							<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
+							<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
 								{#if isHeader}
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Header Name</span>
-										<span class="font-bold text-foreground text-sm">{payload.name || payload.Name || '—'}</span>
+										<span class="font-bold text-foreground text-[13px]">{payload.name || payload.Name || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Category Bucket</span>
 										<span class="font-semibold capitalize text-foreground">{payload.category || payload.Category || 'Expenses'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Description</span>
 										<span class="font-medium text-foreground break-words whitespace-normal block" title={payload.description || payload.Description || '—'}>{payload.description || payload.Description || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Status</span>
 										<span class="font-mono font-bold text-foreground capitalize">{item.status || 'Pending'}</span>
 									</div>
 								{:else if isAgent}
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Agency Name</span>
-										<span class="font-bold text-foreground text-sm">{payload.agencyName || `${payload.firstName || ''} ${payload.lastName || ''}` || '—'}</span>
+										<span class="font-bold text-foreground text-[13px]">{payload.agencyName || `${payload.firstName || ''} ${payload.lastName || ''}` || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Contact Email</span>
 										<span class="font-semibold text-foreground">{payload.emailId || payload.email || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Phone Number</span>
 										<span class="font-semibold text-foreground">{payload.phoneNo || payload.phone || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Opening Balance</span>
 										<span class="font-bold text-foreground font-mono">{payload.wallet || 0} BHD</span>
 									</div>
 								{:else if isSupplier}
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier Name</span>
-										<span class="font-bold text-foreground text-sm">{payload.name || '—'}</span>
+										<span class="font-bold text-foreground text-[13px]">{payload.name || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier Code</span>
 										<span class="font-mono font-bold text-foreground">{payload.code || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Currency</span>
 										<span class="font-semibold text-foreground">{payload.currency || 'BHD'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Opening Balance</span>
 										<span class="font-bold text-foreground font-mono">{payload.openingBalance || 0} BHD</span>
 									</div>
 								{:else if isBank}
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Bank Name</span>
-										<span class="font-bold text-foreground text-sm">{payload.bankName || '—'}</span>
+										<span class="font-bold text-foreground text-[13px]">{payload.bankName || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Account Number</span>
 										<span class="font-mono font-bold text-foreground">{payload.accountNumber || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">IBAN / Swift</span>
 										<span class="font-mono text-foreground">{payload.iban || payload.swiftCode || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Opening Balance</span>
 										<span class="font-bold text-foreground font-mono">{payload.balance || 0} BHD</span>
 									</div>
 								{:else if isAccount}
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Account Name</span>
-										<span class="font-bold text-foreground text-sm">{payload.name || '—'}</span>
+										<span class="font-bold text-foreground text-[13px]">{payload.name || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Account Code</span>
 										<span class="font-mono font-bold text-foreground">{payload.code || '—'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Currency</span>
 										<span class="font-semibold text-foreground">{payload.currency || 'BHD'}</span>
 									</div>
-									<div class="space-y-0.5">
+									<div>
 										<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Opening Balance</span>
 										<span class="font-bold text-foreground font-mono">{payload.balance || 0} BHD</span>
 									</div>
@@ -2174,11 +2260,11 @@
 
 							<!-- Action Buttons -->
 							{#if hasRole('master_accountant') && item.status === 'pending'}
-								<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+								<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 									<Button
 										variant="outline"
 										size="sm"
-										class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+										class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 										disabled={processingId !== null || isBulkProcessing}
 										onclick={() => openRejectModalForApprovalItem(item)}
 									>
@@ -2187,7 +2273,7 @@
 									</Button>
 									<Button
 										size="sm"
-										class="h-8.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+										class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 										disabled={processingId !== null || isBulkProcessing}
 										onclick={() => approvePendingItem(item)}
 									>
@@ -2201,7 +2287,7 @@
 									</Button>
 								</div>
 							{:else if item.reviewedByName}
-								<div class="text-[11px] text-muted-foreground pt-2 border-t border-border/40 flex justify-end items-center gap-1">
+								<div class="text-[11px] text-muted-foreground pt-1.5 border-t border-border/40 flex justify-end items-center gap-1">
 									<CheckCheck class="h-3.5 w-3.5 text-emerald-600" />
 									<span>Reviewed by <strong class="text-foreground">{item.reviewedByName}</strong></span>
 									{#if item.reviewedAt}
@@ -2221,22 +2307,22 @@
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('master_accountant') && (expense.status || '').toLowerCase() === 'pendingapproval'}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
-								<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-blue-500/10 text-blue-600 border border-blue-500/20">
-									<Wallet class="h-3.5 w-3.5" />
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-blue-500/10 text-blue-600 border border-blue-500/20">
+									<Wallet class="h-3 w-3" />
 									Payment Voucher
 								</span>
 
@@ -2261,7 +2347,7 @@
 								<span class="font-mono">{formatDateTime(expense.expenseDate || expense.createdAt)}</span>
 								<a
 									href={getDetailUrl('expense', expense.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2269,33 +2355,33 @@
 							</div>
 						</div>
 
-						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
-							<div class="space-y-0.5">
+						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Expense Category</span>
-								<span class="font-bold text-foreground text-sm">{getCategoryLabel(expense.expenseCategoryId)}</span>
+								<span class="font-bold text-foreground text-[13px]">{getCategoryLabel(expense.expenseCategoryId)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Voucher Amount</span>
-								<span class="font-bold text-emerald-600 dark:text-emerald-400 text-base">
+								<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
 									<MoneyDisplay amount={expense.amount} />
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payment Channel</span>
 								<span class="font-semibold text-foreground">{getPaymentChannelLabel(expense.paymentMethod, expense.sourceAccountId, expense.sourceBankId)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Description / Narration</span>
 								<span class="text-foreground break-words whitespace-normal block font-medium" title={expense.description || expense.notes || '—'}>{expense.description || expense.notes || '—'}</span>
 							</div>
 						</div>
 
 						{#if hasRole('master_accountant') && (expense.status || '').toLowerCase() === 'pendingapproval'}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForExpenseItem(expense)}
 								>
@@ -2309,7 +2395,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApproveExpense(expense)}
 								>
@@ -2337,22 +2423,22 @@
 					{@const showDest = isContra || Boolean(destChannel)}
 
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('master_accountant') && (txn.status || '').toLowerCase() === 'pending'}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
-								<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-purple-500/10 text-purple-600 border border-purple-500/20">
-									<Receipt class="h-3.5 w-3.5" />
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-purple-500/10 text-purple-600 border border-purple-500/20">
+									<Receipt class="h-3 w-3" />
 									{txn.transactionType} Treasury Movement
 								</span>
 
@@ -2377,7 +2463,7 @@
 								<span class="font-mono">{formatDateTime(txn.createdAt)}</span>
 								<a
 									href={getDetailUrl('transaction', txn.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2385,39 +2471,39 @@
 							</div>
 						</div>
 
-						<div class={['grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs', showDest ? 'lg:grid-cols-5' : 'lg:grid-cols-4'].join(' ')}>
-							<div class="space-y-0.5">
+						<div class={['grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs', showDest ? 'lg:grid-cols-5' : 'lg:grid-cols-4'].join(' ')}>
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Transaction Amount</span>
-								<span class="font-bold text-purple-600 dark:text-purple-400 text-base">
+								<span class="font-bold text-purple-600 dark:text-purple-400 text-sm">
 									<MoneyDisplay amount={txn.amount} />
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payment Method</span>
 								<span class="font-semibold text-foreground capitalize">{txn.paymentMethod || 'Cash'}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Source Channel</span>
 								<span class="font-semibold text-foreground">{txn.sourceAccountName || txn.sourceBankName || (txn.sourceAccountId ? getCashAccountLabel(txn.sourceAccountId) : (txn.sourceBankId ? getBankAccountLabel(txn.sourceBankId) : 'Internal treasury'))}</span>
 							</div>
 							{#if showDest}
-								<div class="space-y-0.5">
+								<div>
 									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Destination Channel</span>
 									<span class="font-semibold text-foreground">{destChannel || 'Internal treasury'}</span>
 								</div>
 							{/if}
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Description</span>
 								<span class="text-foreground break-words whitespace-normal block font-medium" title={txn.description || 'Direct treasury movement'}>{txn.description || 'Direct treasury movement'}</span>
 							</div>
 						</div>
 
 						{#if hasRole('master_accountant') && (txn.status || '').toLowerCase() === 'pending'}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForTransactionItem(txn)}
 								>
@@ -2431,7 +2517,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApproveTransaction(txn)}
 								>
@@ -2456,22 +2542,22 @@
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('master_accountant') && (journal.status || '').toLowerCase() === 'pending'}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
-								<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-indigo-500/10 text-indigo-600 border border-indigo-500/20">
-									<BookOpen class="h-3.5 w-3.5" />
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-indigo-500/10 text-indigo-600 border border-indigo-500/20">
+									<BookOpen class="h-3 w-3" />
 									Party Transfer Journal
 								</span>
 
@@ -2496,7 +2582,7 @@
 								<span class="font-mono">{formatDateTime(journal.createdAt)}</span>
 								<a
 									href={getDetailUrl('journal', journal.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2505,31 +2591,31 @@
 						</div>
 
 						<!-- Visual Party Transfer Flow -->
-						<div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
-							<div class="md:col-span-4 space-y-1">
+						<div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div class="md:col-span-4 space-y-0.5">
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Debit Party (Deducted From)</span>
 								<div class="flex items-center gap-2">
 									<span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-red-500/10 text-red-600 border border-red-500/20">
 										{journal.debitPartyType}
 									</span>
-									<span class="font-bold text-foreground text-sm truncate">{journal.debitPartyName}</span>
+									<span class="font-bold text-foreground text-[13px] truncate">{journal.debitPartyName}</span>
 								</div>
 							</div>
 
-							<div class="md:col-span-4 flex flex-col items-center justify-center py-2 px-3 bg-background/80 rounded-xl border border-border/80 text-center shadow-xs">
+							<div class="md:col-span-4 flex flex-col items-center justify-center py-1.5 px-2.5 bg-background/80 rounded-lg border border-border/80 text-center shadow-xs">
 								<span class="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Transfer Amount</span>
-								<span class="font-bold text-indigo-600 dark:text-indigo-400 text-base">
+								<span class="font-bold text-indigo-600 dark:text-indigo-400 text-sm">
 									<MoneyDisplay amount={journal.amount} />
 								</span>
-								<span class="text-[10px] text-muted-foreground break-words whitespace-normal text-center max-w-[240px] mt-0.5" title={journal.note || journal.transferReference || 'Wallet balance transfer'}>
+								<span class="text-[10px] text-muted-foreground break-words whitespace-normal text-center max-w-[240px]" title={journal.note || journal.transferReference || 'Wallet balance transfer'}>
 									{journal.note || journal.transferReference || 'Wallet balance transfer'}
 								</span>
 							</div>
 
-							<div class="md:col-span-4 space-y-1 text-left md:text-right">
+							<div class="md:col-span-4 space-y-0.5 text-left md:text-right">
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Credit Party (Credited To)</span>
 								<div class="flex items-center gap-2 justify-start md:justify-end">
-									<span class="font-bold text-foreground text-sm truncate">{journal.creditPartyName}</span>
+									<span class="font-bold text-foreground text-[13px] truncate">{journal.creditPartyName}</span>
 									<span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
 										{journal.creditPartyType}
 									</span>
@@ -2538,11 +2624,11 @@
 						</div>
 
 						{#if hasRole('master_accountant') && (journal.status || '').toLowerCase() === 'pending'}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForJournalItem(journal)}
 								>
@@ -2556,7 +2642,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApproveJournal(journal)}
 								>
@@ -2584,29 +2670,29 @@
 					{@const supLabel = getSupplierLabel(item.supplierId, item)}
 
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
 						<!-- Header Bar -->
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('master_accountant') && (item.status || '').toLowerCase() === 'pending'}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
 								{#if isCredit}
-									<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20">
-										<Coins class="h-3.5 w-3.5 text-amber-600" />
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-amber-500/10 text-amber-600 border border-amber-500/20">
+										<Coins class="h-3 w-3 text-amber-600" />
 										Supplier Credit Settlement
 									</span>
 								{:else}
-									<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-										<Coins class="h-3.5 w-3.5 text-emerald-600" />
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+										<Coins class="h-3 w-3 text-emerald-600" />
 										Supplier Deposit (Wallet Top-up)
 									</span>
 								{/if}
@@ -2636,7 +2722,7 @@
 								<span class="font-mono">{formatDateTime(item.requestedAt || item.createdAt)}</span>
 								<a
 									href={getDetailUrl('supplier-settlement', item.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2645,24 +2731,24 @@
 						</div>
 
 						<!-- Settlement Details Grid -->
-						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
-							<div class="space-y-0.5">
+						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Settlement Amount</span>
-								<span class="font-bold text-amber-600 dark:text-amber-400 text-base">
+								<span class="font-bold text-amber-600 dark:text-amber-400 text-sm">
 									<MoneyDisplay amount={item.amount} />
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier Partner</span>
 								<span class="font-bold text-foreground truncate block">{supLabel}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payment Channel</span>
 								<span class="font-semibold text-foreground">
 									{getPaymentChannelLabel(item.paymentMethod, item.sourceAccountId || null, item.sourceBankId || null)}
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Reference / Note</span>
 								<span class="text-foreground break-words whitespace-normal block font-medium" title={item.description || (isCredit ? 'Credit debt settlement' : 'Prepaid wallet deposit')}>
 									{item.referenceNumber ? `#${item.referenceNumber} • ` : ''}{item.description || (isCredit ? 'Credit debt settlement' : 'Prepaid wallet deposit')}
@@ -2672,11 +2758,11 @@
 
 						<!-- Master Accountant Actions -->
 						{#if hasRole('master_accountant') && (item.status || '').toLowerCase() === 'pending'}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForSupplierSettlement(item)}
 								>
@@ -2690,7 +2776,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApproveSupplierSettlement(item)}
 								>
@@ -2715,22 +2801,22 @@
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('accountant') && (pr.status || '').toLowerCase().includes('pending')}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
-								<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-orange-500/10 text-orange-600 border border-orange-500/20">
-									<ArrowDownLeft class="h-3.5 w-3.5" />
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-orange-500/10 text-orange-600 border border-orange-500/20">
+									<ArrowDownLeft class="h-3 w-3" />
 									Purchase Return
 								</span>
 
@@ -2755,7 +2841,7 @@
 								<span class="font-mono">{formatDateTime(pr.requestedAt || pr.createdAt)}</span>
 								<a
 									href={getDetailUrl('purchase-return', pr.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2763,33 +2849,33 @@
 							</div>
 						</div>
 
-						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
-							<div class="space-y-0.5">
+						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier</span>
-								<span class="font-bold text-foreground text-sm">{getSupplierLabel(pr.supplierId)}</span>
+								<span class="font-bold text-foreground text-[13px]">{getSupplierLabel(pr.supplierId)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Return Refund Amount</span>
-								<span class="font-bold text-orange-600 dark:text-orange-400 text-base">
+								<span class="font-bold text-orange-600 dark:text-orange-400 text-sm">
 									<MoneyDisplay amount={pr.amount} />
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Destination Channel</span>
 								<span class="font-semibold text-foreground">{getPaymentChannelLabel(pr.destinationType || 'cash', pr.destinationAccountId, pr.destinationBankId)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Reason / Reference</span>
 								<span class="text-foreground break-words whitespace-normal block font-medium" title={pr.reason || pr.originalPurchaseReference || 'Supplier return refund'}>{pr.reason || pr.originalPurchaseReference || 'Supplier return refund'}</span>
 							</div>
 						</div>
 
 						{#if hasRole('accountant') && (pr.status || '').toLowerCase().includes('pending')}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForPurchaseReturnItem(pr)}
 								>
@@ -2803,7 +2889,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApprovePurchaseReturn(pr)}
 								>
@@ -2828,22 +2914,22 @@
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
 					<div class={[
-						'bg-card border rounded-3xl p-5 shadow-xs transition-all space-y-4 relative overflow-hidden',
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
 						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
 					].join(' ')}>
-						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-border/60">
-							<div class="flex items-center gap-3 flex-wrap">
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
 								{#if hasRole('accountant') && (sr.status || '').toLowerCase().includes('pending')}
 									<input
 										type="checkbox"
 										checked={isSelected}
 										onchange={() => toggleSelect(itemKey)}
-										class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 									/>
 								{/if}
 
-								<span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-									<ArrowUpRight class="h-3.5 w-3.5" />
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<ArrowUpRight class="h-3 w-3" />
 									Sales Return
 								</span>
 
@@ -2868,7 +2954,7 @@
 								<span class="font-mono">{formatDateTime(sr.requestedAt || sr.createdAt)}</span>
 								<a
 									href={getDetailUrl('sales-return', sr.id)}
-									class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
 								>
 									<span>View Details</span>
 									<ChevronRight class="h-3 w-3" />
@@ -2876,33 +2962,33 @@
 							</div>
 						</div>
 
-						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50 text-xs">
-							<div class="space-y-0.5">
+						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Recipient Account</span>
-								<span class="font-bold text-foreground text-sm">{getRecipientLabel(sr.recipientType, sr.recipientId, sr)}</span>
+								<span class="font-bold text-foreground text-[13px]">{getRecipientLabel(sr.recipientType, sr.recipientId, sr)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Refund Amount</span>
-								<span class="font-bold text-emerald-600 dark:text-emerald-400 text-base">
+								<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
 									<MoneyDisplay amount={sr.amount} />
 								</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Refund Source Channel</span>
 								<span class="font-semibold text-foreground">{getPaymentChannelLabel(sr.sourceType || 'cash', sr.sourceAccountId, sr.sourceBankId)}</span>
 							</div>
-							<div class="space-y-0.5">
+							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Reason / Reference</span>
 								<span class="text-foreground break-words whitespace-normal block font-medium" title={sr.reason || sr.originalSaleReference || 'Sales return refund'}>{sr.reason || sr.originalSaleReference || 'Sales return refund'}</span>
 							</div>
 						</div>
 
 						{#if hasRole('accountant') && (sr.status || '').toLowerCase().includes('pending')}
-							<div class="flex items-center justify-end gap-2.5 pt-2 border-t border-border/40">
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
 								<Button
 									variant="outline"
 									size="sm"
-									class="h-8.5 px-3.5 rounded-xl text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => openRejectModalForSalesReturnItem(sr)}
 								>
@@ -2916,7 +3002,7 @@
 								</Button>
 								<Button
 									size="sm"
-									class="h-8.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
 									disabled={processingId !== null || isBulkProcessing}
 									onclick={() => handleApproveSalesReturn(sr)}
 								>
@@ -3068,4 +3154,13 @@
 			</div>
 		</div>
 	{/if}
+
+	<AssignSalaryAccountModal
+		payment={assignSalaryTarget}
+		onClose={() => (assignSalaryTarget = null)}
+		onAssigned={(updated) => {
+			addToast(`Assigned account to ${updated.employeeName}'s payout. Ready for final Master Accountant approval.`, 'success');
+			loadAllPending();
+		}}
+	/>
 </div>

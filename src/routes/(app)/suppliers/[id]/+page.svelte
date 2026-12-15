@@ -555,6 +555,7 @@
 									<option value="all">All Types</option>
 									<option value="incoming">Incoming / Deposit</option>
 									<option value="outgoing">Outgoing / Payout</option>
+									<option value="walletdebit">Wallet Debit / Transfer Out</option>
 									<option value="purchasereturn">Purchase Return</option>
 									<option value="salesreturn">Sales Return</option>
 								</select>

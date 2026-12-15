@@ -362,10 +362,10 @@
 
 <div class="space-y-6">
 	<!-- Top Executive Header -->
-	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-		<div class="flex flex-col gap-1">
-			<h1 class="text-xl font-bold text-foreground flex items-center gap-2.5">
-				<CreditCard class="h-6 w-6 text-primary" />
+	<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+		<div class="flex flex-col gap-1 min-w-0">
+			<h1 class="text-xl font-bold text-foreground flex items-center gap-2.5 flex-wrap">
+				<CreditCard class="h-6 w-6 text-primary shrink-0" />
 				<span>Pending Supplier Payments</span>
 				<span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-600 text-white">
 					{metrics().totalCount}
@@ -377,13 +377,13 @@
 		</div>
 
 		<!-- Action Buttons -->
-		<div class="flex flex-wrap items-center gap-2.5">
-			<div class="inline-flex rounded-xl bg-muted/60 p-1 border border-border/60">
+		<div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 lg:justify-end">
+			<div class="h-9 inline-flex items-center rounded-xl bg-muted/60 p-1 border border-border/60 shrink-0">
 				<button
 					type="button"
 					onclick={() => (viewMode = 'list')}
 					class={[
-						'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer',
+						'h-7 px-3 text-xs font-semibold rounded-lg inline-flex items-center whitespace-nowrap transition-all cursor-pointer',
 						viewMode === 'list' ? 'bg-card text-foreground shadow-xs font-bold' : 'text-muted-foreground hover:text-foreground'
 					].join(' ')}
 				>
@@ -393,7 +393,7 @@
 					type="button"
 					onclick={() => (viewMode = 'grouped')}
 					class={[
-						'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer',
+						'h-7 px-3 text-xs font-semibold rounded-lg inline-flex items-center whitespace-nowrap transition-all cursor-pointer',
 						viewMode === 'grouped' ? 'bg-card text-foreground shadow-xs font-bold' : 'text-muted-foreground hover:text-foreground'
 					].join(' ')}
 				>
@@ -401,9 +401,11 @@
 				</button>
 			</div>
 
+			<div class="hidden sm:block h-5 w-px bg-border mx-0.5 shrink-0"></div>
+
 			<Button
 				variant="outline"
-				class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
 				disabled={loading || filteredPayments().length === 0}
 				onclick={handleExportCSV}
 			>
@@ -413,7 +415,7 @@
 
 			<Button
 				variant="outline"
-				class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
 				disabled={loading}
 				onclick={loadPendingPayments}
 			>

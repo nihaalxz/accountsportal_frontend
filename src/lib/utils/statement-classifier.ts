@@ -74,7 +74,7 @@ export function resolveStatementTransactionType(
 			if (t.destinationAccountId === entityId && t.sourceBankId != null) return 'WITHDRAWAL';
 			// Inter-drawer -> CONTRA
 			if (t.sourceAccountId != null && t.destinationAccountId != null) return 'CONTRA';
-			return t.sourceAccountId === entityId ? 'DEPOSIT' : 'WITHDRAWAL';
+			return t.destinationAccountId === entityId ? 'DEPOSIT' : 'WITHDRAWAL';
 		}
 	}
 

@@ -71,6 +71,7 @@
 		totalWallet: number;
 		totalPositiveWallet?: number;
 		totalNegativeWallet?: number;
+		totalFinalizedProfit?: number;
 	}
 
 	interface PagedResponse<T> {
@@ -93,7 +94,8 @@
 		agentCount: 0,
 		totalWallet: 0,
 		totalPositiveWallet: 0,
-		totalNegativeWallet: 0
+		totalNegativeWallet: 0,
+		totalFinalizedProfit: 0
 	});
 
 	// Filters & Sorting
@@ -184,6 +186,7 @@
 	const totalWalletSum = $derived.by(() => summaryStats.totalWallet);
 	const totalPositiveBalance = $derived.by(() => summaryStats.totalPositiveWallet ?? 0);
 	const totalNegativeBalance = $derived.by(() => summaryStats.totalNegativeWallet ?? 0);
+	const totalFinalizedProfit = $derived.by(() => summaryStats.totalFinalizedProfit ?? 0);
 	const customerCount = $derived.by(() => summaryStats.customerCount);
 	const agentCount = $derived.by(() => summaryStats.agentCount);
 	const overallTotalCount = $derived.by(() => summaryStats.totalCount);
@@ -243,6 +246,20 @@
 		}
 	}
 
+	async function fetchFinalizedProfitFallback(): Promise<number> {
+		try {
+			const reports = await apiFetch<Array<{ id?: number; totalFinalProfit?: number }>>('api/sales-entries/salesmen/report');
+			if (!Array.isArray(reports)) return 0;
+			if (selectedSalesmanId && selectedSalesmanId !== 'all') {
+				const matched = reports.find((r) => String(r.id) === String(selectedSalesmanId));
+				return Number(matched?.totalFinalProfit) || 0;
+			}
+			return reports.reduce((sum, r) => sum + (Number(r.totalFinalProfit) || 0), 0);
+		} catch {
+			return 0;
+		}
+	}
+
 	async function fetchSummary() {
 		try {
 			const url = selectedSalesmanId && selectedSalesmanId !== 'all'
@@ -250,6 +267,9 @@
 				: 'api/sales-entries/heads/summary';
 			const res = await apiFetch<HeadSummaryStats>(url);
 			if (res) {
+				if (typeof res.totalFinalizedProfit !== 'number') {
+					res.totalFinalizedProfit = await fetchFinalizedProfitFallback();
+				}
 				summaryStats = res;
 				return;
 			}
@@ -263,7 +283,10 @@
 			if (selectedSalesmanId && selectedSalesmanId !== 'all') {
 				fallbackUrl += `&salesmanId=${selectedSalesmanId}`;
 			}
-			const allHeadsRes = await apiFetch<PagedResponse<HeadSummary>>(fallbackUrl);
+			const [allHeadsRes, finalizedProfitFallback] = await Promise.all([
+				apiFetch<PagedResponse<HeadSummary>>(fallbackUrl),
+				fetchFinalizedProfitFallback()
+			]);
 			if (allHeadsRes && allHeadsRes.items && allHeadsRes.items.length > 0) {
 				const items = allHeadsRes.items;
 				const total = allHeadsRes.totalCount > 0 ? allHeadsRes.totalCount : items.length;
@@ -281,7 +304,8 @@
 					agentCount: agents,
 					totalWallet: walletSum,
 					totalPositiveWallet: positiveWalletSum,
-					totalNegativeWallet: negativeWalletSum
+					totalNegativeWallet: negativeWalletSum,
+					totalFinalizedProfit: finalizedProfitFallback
 				};
 			} else {
 				summaryStats = {
@@ -290,7 +314,8 @@
 					agentCount: 0,
 					totalWallet: 0,
 					totalPositiveWallet: 0,
-					totalNegativeWallet: 0
+					totalNegativeWallet: 0,
+					totalFinalizedProfit: finalizedProfitFallback
 				};
 			}
 		} catch (fallbackErr) {
@@ -594,112 +619,132 @@
 		</div>
 	</div>
 
-	<!-- Top Metric Cards Grid (2x3 KPI Cards) -->
-	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-		<!-- Card 1: Total Client Heads -->
-		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Client Heads</span>
-				<div class="p-2 rounded-xl bg-primary/10 text-primary">
-					<Users class="h-4 w-4" />
+	<!-- Top Metric Cards Grid -->
+	<div class="space-y-3.5">
+		<div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+			<!-- Card 1: Total Client Heads -->
+			<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Client Heads</span>
+					<div class="p-2 rounded-xl bg-primary/10 text-primary">
+						<Users class="h-4 w-4" />
+					</div>
 				</div>
+				<span class="text-2xl font-bold tracking-tight text-foreground block">{overallTotalCount.toLocaleString()}</span>
+				<span class="text-[10px] text-muted-foreground block">Registered customer & agent parties</span>
 			</div>
-			<span class="text-2xl font-bold tracking-tight text-foreground block">{overallTotalCount.toLocaleString()}</span>
-			<span class="text-[10px] text-muted-foreground block">Registered customer & agent parties</span>
+
+			<!-- Card 2: Customers -->
+			<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Direct Customers</span>
+					<div class="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
+						<User class="h-4 w-4" />
+					</div>
+				</div>
+				<span class="text-2xl font-bold tracking-tight text-sky-600 dark:text-sky-400 block">{customerCount.toLocaleString()}</span>
+				<span class="text-[10px] text-muted-foreground block">
+					{overallTotalCount > 0 ? ((customerCount / overallTotalCount) * 100).toFixed(1) : 0}% of client base
+				</span>
+			</div>
+
+			<!-- Card 3: Agents -->
+			<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Agency Partners</span>
+					<div class="p-2 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+						<Briefcase class="h-4 w-4" />
+					</div>
+				</div>
+				<span class="text-2xl font-bold tracking-tight text-purple-600 dark:text-purple-400 block">{agentCount.toLocaleString()}</span>
+				<span class="text-[10px] text-muted-foreground block">
+					{overallTotalCount > 0 ? ((agentCount / overallTotalCount) * 100).toFixed(1) : 0}% partner network
+				</span>
+			</div>
 		</div>
 
-		<!-- Card 2: Customers -->
-		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Direct Customers</span>
-				<div class="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
-					<User class="h-4 w-4" />
+		<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+			<!-- Card 4: Total Positive Balance -->
+			<button
+				type="button"
+				onclick={() => handleBalanceFilterChange(balanceFilter === 'positive' ? 'all' : 'positive')}
+				class={[
+					'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
+					balanceFilter === 'positive'
+						? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-500/5'
+						: 'border-border hover:border-emerald-500/50'
+				].join(' ')}
+			>
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Positive Balance</span>
+					<div class="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+						<TrendingUp class="h-4 w-4" />
+					</div>
 				</div>
-			</div>
-			<span class="text-2xl font-bold tracking-tight text-sky-600 dark:text-sky-400 block">{customerCount.toLocaleString()}</span>
-			<span class="text-[10px] text-muted-foreground block">
-				{overallTotalCount > 0 ? ((customerCount / overallTotalCount) * 100).toFixed(1) : 0}% of client base
-			</span>
-		</div>
+				<span class="text-lg font-bold font-mono block text-emerald-600 dark:text-emerald-400">
+					<MoneyDisplay amount={totalPositiveBalance} currency="BHD" />
+				</span>
+				<span class="text-[10px] text-muted-foreground block">
+					Advance credit held • Click to filter positive
+				</span>
+			</button>
 
-		<!-- Card 3: Agents -->
-		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Agency Partners</span>
-				<div class="p-2 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
-					<Briefcase class="h-4 w-4" />
+			<!-- Card 5: Total Negative Balance -->
+			<button
+				type="button"
+				onclick={() => handleBalanceFilterChange(balanceFilter === 'negative' ? 'all' : 'negative')}
+				class={[
+					'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
+					balanceFilter === 'negative'
+						? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5'
+						: 'border-border hover:border-rose-500/50'
+				].join(' ')}
+			>
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Negative Balance</span>
+					<div class="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+						<TrendingDown class="h-4 w-4" />
+					</div>
 				</div>
-			</div>
-			<span class="text-2xl font-bold tracking-tight text-purple-600 dark:text-purple-400 block">{agentCount.toLocaleString()}</span>
-			<span class="text-[10px] text-muted-foreground block">
-				{overallTotalCount > 0 ? ((agentCount / overallTotalCount) * 100).toFixed(1) : 0}% partner network
-			</span>
-		</div>
+				<span class="text-lg font-bold font-mono block text-rose-600 dark:text-rose-400">
+					<MoneyDisplay amount={totalNegativeBalance} currency="BHD" />
+				</span>
+				<span class="text-[10px] text-muted-foreground block">
+					Receivable debit due • Click to filter negative
+				</span>
+			</button>
 
-		<!-- Card 4: Total Positive Balance -->
-		<button
-			type="button"
-			onclick={() => handleBalanceFilterChange(balanceFilter === 'positive' ? 'all' : 'positive')}
-			class={[
-				'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
-				balanceFilter === 'positive'
-					? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-500/5'
-					: 'border-border hover:border-emerald-500/50'
-			].join(' ')}
-		>
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Positive Balance</span>
-				<div class="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-					<TrendingUp class="h-4 w-4" />
+			<!-- Card 6: Net Wallet Standing -->
+			<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Net Wallet Standing</span>
+					<div class="p-2 rounded-xl {totalWalletSum >= 0 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}">
+						<Wallet class="h-4 w-4" />
+					</div>
 				</div>
+				<span class="text-lg font-bold font-mono block {totalWalletSum >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+					<MoneyDisplay amount={totalWalletSum} currency="BHD" />
+				</span>
+				<span class="text-[10px] text-muted-foreground block">
+					{totalWalletSum >= 0 ? 'Net pre-funded credit (Positive + Negative)' : 'Net receivable debit (Positive + Negative)'}
+				</span>
 			</div>
-			<span class="text-lg font-bold font-mono block text-emerald-600 dark:text-emerald-400">
-				<MoneyDisplay amount={totalPositiveBalance} currency="BHD" />
-			</span>
-			<span class="text-[10px] text-muted-foreground block">
-				Advance credit held • Click to filter positive
-			</span>
-		</button>
 
-		<!-- Card 5: Total Negative Balance -->
-		<button
-			type="button"
-			onclick={() => handleBalanceFilterChange(balanceFilter === 'negative' ? 'all' : 'negative')}
-			class={[
-				'bg-card border rounded-2xl p-4 shadow-xs space-y-1 text-left transition-all cursor-pointer',
-				balanceFilter === 'negative'
-					? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5'
-					: 'border-border hover:border-rose-500/50'
-			].join(' ')}
-		>
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Negative Balance</span>
-				<div class="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
-					<TrendingDown class="h-4 w-4" />
+			<!-- Card 7: Total Finalized Profit -->
+			<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+				<div class="flex items-center justify-between">
+					<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Finalized Profit</span>
+					<div class="p-2 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+						<CheckCircle2 class="h-4 w-4" />
+					</div>
 				</div>
+				<span class="text-lg font-bold font-mono block text-teal-600 dark:text-teal-400">
+					<MoneyDisplay amount={totalFinalizedProfit} currency="BHD" />
+				</span>
+				<span class="text-[10px] text-muted-foreground block">
+					Realized profit from finalized deals
+				</span>
 			</div>
-			<span class="text-lg font-bold font-mono block text-rose-600 dark:text-rose-400">
-				<MoneyDisplay amount={totalNegativeBalance} currency="BHD" />
-			</span>
-			<span class="text-[10px] text-muted-foreground block">
-				Receivable debit due • Click to filter negative
-			</span>
-		</button>
-
-		<!-- Card 6: Net Wallet Standing -->
-		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Net Wallet Standing</span>
-				<div class="p-2 rounded-xl {totalWalletSum >= 0 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}">
-					<Wallet class="h-4 w-4" />
-				</div>
-			</div>
-			<span class="text-lg font-bold font-mono block {totalWalletSum >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
-				<MoneyDisplay amount={totalWalletSum} currency="BHD" />
-			</span>
-			<span class="text-[10px] text-muted-foreground block">
-				{totalWalletSum >= 0 ? 'Net pre-funded credit (Positive + Negative)' : 'Net receivable debit (Positive + Negative)'}
-			</span>
 		</div>
 	</div>
 

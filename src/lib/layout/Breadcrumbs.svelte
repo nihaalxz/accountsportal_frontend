@@ -17,6 +17,7 @@
 		reconciliation: 'Reconciliation',
 		reports: 'Reports',
 		payroll: 'Payroll',
+		'leave-requests': 'Leave Requests',
 		staff: 'Staff Profiles',
 		admin: 'Administration'
 	};
@@ -27,10 +28,14 @@
 
 		return paths.map((segment, idx) => {
 			accum += `/${segment}`;
-			const label = segmentLabels[segment] || segment.replace(/-/g, ' ');
+			const isSupplierPaymentSegment = segment === 'supplier' && paths[idx - 1] === 'payments';
+			const label = isSupplierPaymentSegment
+				? 'Supplier Payments'
+				: segmentLabels[segment] || segment.replace(/-/g, ' ');
+			const route = isSupplierPaymentSegment ? '/payments?tab=supplier' : accum;
 			return {
 				label,
-				route: accum,
+				route,
 				isLast: idx === paths.length - 1
 			};
 		});

@@ -1,25 +1,61 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { page } from '$app/stores';
-	import { goto } from '$app/navigation';
-	import { currentUser, logout } from '$lib/stores/auth';
+	import { goto, afterNavigate } from '$app/navigation';
+	import { currentUser, logout, hasRole } from '$lib/stores/auth';
 	import { filteredNavigation } from '$lib/stores/navigation';
+	import { navBadges, refreshNavBadges } from '$lib/stores/nav-badges';
+	import { notificationDispatcher } from '$lib/realtime/notification-dispatcher';
 	import { ChevronDown, ChevronRight, LogOut, ChevronLeft } from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { cn } from '$lib/utils';
-	import { apiFetch } from '$lib/api/api-client';
 
-	let pendingTransactionsCount = $state(0);
+	let badgePollTimer: ReturnType<typeof setInterval> | null = null;
+	const realtimeUnsubs: Array<() => void> = [];
 
-	onMount(async () => {
-		try {
-			const txns = await apiFetch<any[]>('api/Transaction?pageSize=100');
-			pendingTransactionsCount = txns.filter((t: any) => t.status === 'pending').length;
-		} catch (err) {
-			// ignore
+	onMount(() => {
+		refreshNavBadges();
+
+		badgePollTimer = setInterval(() => {
+			if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+				refreshNavBadges(true);
+			}
+		}, 60_000);
+
+		const handleRealtimeUpdate = () => refreshNavBadges(true);
+		const realtimeEvents = [
+			'ReceiptCreated',
+			'ReceiptUpdated',
+			'ReceiptApproved',
+			'ReceiptRejected',
+			'ApprovalCreated',
+			'ApprovalUpdated',
+			'TransactionUpdated'
+		];
+		for (const evt of realtimeEvents) {
+			realtimeUnsubs.push(notificationDispatcher.on(evt, handleRealtimeUpdate));
 		}
 	});
+
+	afterNavigate(() => {
+		refreshNavBadges();
+	});
+
+	onDestroy(() => {
+		if (badgePollTimer) clearInterval(badgePollTimer);
+		for (const unsub of realtimeUnsubs) unsub();
+	});
+
+	function getBadgeCountForRoute(route: string): number {
+		if (route === '/sales/receipts') {
+			return $navBadges.pendingReceiptsCount;
+		}
+		if (route === '/pending-approvals') {
+			return hasRole('master_accountant') ? $navBadges.pendingApprovalsCount : 0;
+		}
+		return 0;
+	}
 
 	let collapsed = $state(false);
 	let openSubmenus = $state<Record<string, boolean>>({
@@ -206,9 +242,9 @@
 										)}
 									>
 										<span class="flex-1">{child.label}</span>
-										{#if child.label.includes('Receipts') && pendingTransactionsCount > 0}
-											<span class="px-1.5 py-0.2 text-[9px] font-bold bg-amber-500/20 text-amber-700 rounded-md">
-												{pendingTransactionsCount}
+										{#if getBadgeCountForRoute(child.route) > 0}
+											<span class="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md leading-none">
+												{getBadgeCountForRoute(child.route)}
 											</span>
 										{/if}
 									</a>
@@ -218,6 +254,7 @@
 					{/if}
 				</div>
 			{:else}
+				{@const badgeCount = getBadgeCountForRoute(item.route)}
 				<!-- Regular link -->
 				{#if collapsed}
 					<Tooltip.Root>
@@ -225,17 +262,22 @@
 							<a
 								href={item.route}
 								class={cn(
-									'flex items-center justify-center h-10 rounded-xl transition-colors',
+									'relative flex items-center justify-center h-10 rounded-xl transition-colors',
 									isItemActive(item, $page.url.pathname)
 										? 'bg-primary text-primary-foreground'
 										: 'text-muted-foreground hover:bg-muted hover:text-foreground'
 								)}
 							>
 								<item.icon class="h-4.5 w-4.5 shrink-0" />
+								{#if badgeCount > 0}
+									<span class="absolute top-1 right-1 h-4 min-w-4 px-1 flex items-center justify-center rounded-full text-[9px] font-bold bg-amber-500 text-white leading-none">
+										{badgeCount}
+									</span>
+								{/if}
 							</a>
 						</Tooltip.Trigger>
 						<Tooltip.Content side="right">
-							{item.label}
+							{badgeCount > 0 ? `${item.label} (${badgeCount} pending)` : item.label}
 						</Tooltip.Content>
 					</Tooltip.Root>
 				{:else}
@@ -250,9 +292,9 @@
 					>
 						<item.icon class="h-4.5 w-4.5 shrink-0" />
 						<span class="flex-1">{item.label}</span>
-						{#if (item.label.includes('Receipt') || item.label.includes('Pending Approvals')) && pendingTransactionsCount > 0}
-							<span class="px-1.5 py-0.2 text-[9px] font-bold bg-amber-500/20 text-amber-700 rounded-md">
-								{pendingTransactionsCount}
+						{#if badgeCount > 0}
+							<span class="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md leading-none">
+								{badgeCount}
 							</span>
 						{/if}
 					</a>

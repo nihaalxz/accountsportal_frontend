@@ -7,6 +7,12 @@
 	import { EXPENSE_STATUS_LABELS, PAYMENT_METHOD_LABELS } from '$features/expenses/types';
 	import { hasRole } from '$lib/stores/auth';
 	import { getSupplierPayments, getSuppliers, approveSupplierPayment, rejectSupplierPayment } from '$features/suppliers/api';
+	import {
+		getSupplierPaymentPurpose,
+		isTreasurySupplierPayment,
+		resolvePaymentChannelInfo,
+		getSupplierPaymentChannel as formatSupplierPaymentChannel
+	} from '$features/suppliers/payment-purpose';
 	import type { SupplierPaymentResponse, SupplierResponse } from '$features/suppliers/types';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import type { AccountResponse } from '$features/cash-accounts/types';
@@ -44,7 +50,7 @@
 		Clock,
 		CheckCircle2,
 		XCircle,
-		ExternalLink,
+		Eye,
 		Check,
 		X
 	} from 'lucide-svelte';
@@ -207,120 +213,13 @@
 		headerFilter = 'all';
 	}
 
-	// ── Treasury Supplier Payments (Top-up, Credit Settlement, Advance, Refund) ────
-	export function getSupplierPaymentPurpose(sp: SupplierPaymentResponse): {
-		key: 'wallet' | 'credit' | 'advance' | 'refund';
-		label: string;
-		sublabel: string;
-		badgeClass: string;
-	} | null {
-		const rawType = (sp.serviceType || '').toLowerCase().replace(/[-_]/g, '').trim();
-		const desc = (sp.description || '').toLowerCase().trim();
-
-		// Explicit booking services (e.g. flight, hotel, visa, package, transport, etc.) -> EXCLUDE
-		const isBookingService =
-			rawType.includes('flight') ||
-			rawType.includes('hotel') ||
-			rawType.includes('visa') ||
-			rawType.includes('holiday') ||
-			rawType.includes('package') ||
-			rawType.includes('transport') ||
-			rawType.includes('vfs') ||
-			rawType.includes('activity') ||
-			rawType.includes('insurance');
-
-		if (isBookingService) {
-			return null;
-		}
-
-		// 1. Credit Debt Settlement
-		if (
-			rawType.includes('credit') ||
-			desc.includes('settling credit') ||
-			desc.includes('credit debt') ||
-			desc.includes('credit settlement')
-		) {
-			return {
-				key: 'credit',
-				label: 'Credit Settlement',
-				sublabel: 'Debt Clearance',
-				badgeClass: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20'
-			};
-		}
-
-		// 2. Advance Payment
-		if (rawType.includes('advance') || desc.includes('advance')) {
-			return {
-				key: 'advance',
-				label: 'Advance Payment',
-				sublabel: 'Supplier Advance',
-				badgeClass: 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/20'
-			};
-		}
-
-		// 3. Supplier Refund
-		if (rawType.includes('refund') || desc.includes('refund')) {
-			return {
-				key: 'refund',
-				label: 'Supplier Refund',
-				sublabel: 'Returned Funds',
-				badgeClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-			};
-		}
-
-		// 4. Wallet Top-up
-		if (
-			rawType.includes('wallet') ||
-			desc.includes('top-up') ||
-			desc.includes('topup') ||
-			desc.includes('wallet top-up') ||
-			desc.includes('wallet')
-		) {
-			return {
-				key: 'wallet',
-				label: 'Wallet Top-up',
-				sublabel: 'Prepaid Wallet',
-				badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
-			};
-		}
-
-		return null;
-	}
-
-	export function isTreasurySupplierPayment(sp: SupplierPaymentResponse): boolean {
-		return getSupplierPaymentPurpose(sp) !== null;
-	}
-
-	function resolveChannelInfo(
-		base: string,
-		sourceBankId?: number | null,
-		sourceAccountId?: number | null,
-		sourceBankName?: string | null,
-		sourceAccountName?: string | null
-	): { method: string; accountName: string | null; full: string } {
-		const accountName =
-			sourceBankName ||
-			sourceAccountName ||
-			(sourceBankId ? bankAccounts.find((x) => x.id === sourceBankId)?.bankName : undefined) ||
-			(sourceAccountId ? cashAccounts.find((x) => x.id === sourceAccountId)?.name : undefined) ||
-			null;
-
-		return {
-			method: base,
-			accountName,
-			full: accountName ? `${base} (${accountName})` : base
-		};
-	}
-
 	function getSupplierPaymentChannel(sp: SupplierPaymentResponse): string {
-		const pm = (sp.paymentMethod || '').toLowerCase();
-		const base = pm === 'bank' || pm === 'bank_transfer' ? 'Bank' : pm === 'cash' ? 'Cash' : pm === 'credit' ? 'Credit' : pm === 'wallet' || pm === 'supplier_wallet' ? 'Wallet' : pm;
-		return resolveChannelInfo(base, sp.sourceBankId, sp.sourceAccountId, sp.sourceBankName, sp.sourceAccountName).full;
+		return formatSupplierPaymentChannel(sp, bankAccounts, cashAccounts);
 	}
 
 	function getExpensePaymentChannel(exp: ExpenseResponse): { method: string; accountName: string | null; full: string } {
 		const base = PAYMENT_METHOD_LABELS[exp.paymentMethod] || exp.paymentMethod;
-		return resolveChannelInfo(base, exp.sourceBankId, exp.sourceAccountId);
+		return resolvePaymentChannelInfo(base, exp.sourceBankId, exp.sourceAccountId, null, null, bankAccounts, cashAccounts);
 	}
 
 	const supplierPaymentStats = $derived.by(() => {
@@ -964,6 +863,7 @@
 									<th class="p-4 w-28">Date</th>
 									<th class="p-4 w-28 text-right">Amount</th>
 									<th class="p-4 w-24">Status</th>
+									<th class="p-4 w-16 text-center">Action</th>
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-border/60">
@@ -1039,6 +939,17 @@
 											>
 												{EXPENSE_STATUS_LABELS[exp.status] || exp.status}
 											</span>
+										</td>
+										<td class="p-4 text-center" onclick={(e) => e.stopPropagation()}>
+											<button
+												type="button"
+												class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+												title="View Payment Details"
+												aria-label="View Payment Details"
+												onclick={() => goto('/payments/' + exp.id)}
+											>
+												<Eye class="h-3.5 w-3.5" />
+											</button>
 										</td>
 									</tr>
 								{/each}
@@ -1331,8 +1242,8 @@
 									{@const purpose = getSupplierPaymentPurpose(sp)}
 									{@const channel = getSupplierPaymentChannel(sp)}
 									<tr
-										class="hover:bg-muted/10 transition-colors group {sp.supplierId ? 'cursor-pointer' : ''}"
-										onclick={() => { if (sp.supplierId) goto(`/suppliers/${sp.supplierId}`); }}
+										class="hover:bg-muted/10 transition-colors group cursor-pointer"
+										onclick={() => goto(`/payments/supplier/${sp.id}`)}
 									>
 										<!-- Payment ID / Doc No -->
 										<td class="p-4 font-mono font-bold text-foreground">
@@ -1422,19 +1333,18 @@
 														<X class="h-3.5 w-3.5" />
 													</button>
 												{/if}
-												{#if sp.supplierId}
-													<button
-														type="button"
-														class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer inline-flex items-center justify-center"
-														title="View Supplier Statement"
-														onclick={(e) => {
-															e.stopPropagation();
-															goto(`/suppliers/${sp.supplierId}`);
-														}}
-													>
-														<ExternalLink class="h-3.5 w-3.5" />
-													</button>
-												{/if}
+												<button
+													type="button"
+													class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+													title="View Payment Details"
+													aria-label="View Payment Details"
+													onclick={(e) => {
+														e.stopPropagation();
+														goto(`/payments/supplier/${sp.id}`);
+													}}
+												>
+													<Eye class="h-3.5 w-3.5" />
+												</button>
 											</div>
 										</td>
 									</tr>

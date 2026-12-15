@@ -4,21 +4,16 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { currentUser, logout, hasRole } from '$lib/stores/auth';
+	import { navBadges, refreshNavBadges } from '$lib/stores/nav-badges';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { apiFetch } from '$lib/api/api-client';
 
 	let isDark = $state(false);
-	let totalPending = $state(0);
+	const totalPending = $derived(hasRole('master_accountant') ? $navBadges.pendingApprovalsCount : 0);
 
 	onMount(() => {
 		isDark = document.documentElement.classList.contains('dark');
-		// Poll pending count for master accountants only
-		if (hasRole('master_accountant')) {
-			apiFetch<{ length: number } | unknown[]>('api/pending-approvals?status=pending')
-				.then((res) => { totalPending = Array.isArray(res) ? res.length : 0; })
-				.catch(() => {});
-		}
+		refreshNavBadges();
 	});
 
 	function toggleTheme() {

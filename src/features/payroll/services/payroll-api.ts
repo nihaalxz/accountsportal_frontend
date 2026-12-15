@@ -8,6 +8,7 @@ import type {
 	UpdateSalaryProfileStatusPayload,
 	SalaryPayment,
 	CreateSalaryPaymentPayload,
+	AssignSalaryPaymentAccountPayload,
 	UpdateSalaryPaymentStatusPayload,
 	StaffWalletsDashboard,
 	StaffWalletStatement,
@@ -151,6 +152,18 @@ export async function createSalaryPayment(
 ): Promise<SalaryPayment> {
 	return apiFetch<SalaryPayment>('api/Payroll/payments', {
 		method: 'POST',
+		body: JSON.stringify(payload),
+		signal
+	});
+}
+
+export async function assignSalaryPaymentAccount(
+	id: number,
+	payload: AssignSalaryPaymentAccountPayload,
+	signal?: AbortSignal
+): Promise<SalaryPayment> {
+	return apiFetch<SalaryPayment>(`api/Payroll/payments/${id}/assign-account`, {
+		method: 'PUT',
 		body: JSON.stringify(payload),
 		signal
 	});

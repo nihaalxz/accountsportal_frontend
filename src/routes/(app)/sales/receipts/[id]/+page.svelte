@@ -5,6 +5,7 @@
 	import { hasRole } from '$lib/stores/auth';
 	import { apiFetch } from '$lib/api/api-client';
 	import { ReceiptRealtimeController } from '$lib/realtime/receipt-realtime-controller';
+	import { refreshNavBadges } from '$lib/stores/nav-badges';
 	import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
 	import { toast } from '$lib/stores/toast';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
@@ -18,8 +19,6 @@
 		ArrowLeft,
 		FileText,
 		RefreshCw,
-		CreditCard,
-		X,
 		AlertCircle,
 		Printer,
 		Coins,
@@ -46,16 +45,42 @@
 
 	let realtimeController: ReceiptRealtimeController | null = null;
 
-	// Confirmation modal state
+	// Confirmation modal & approval inputs state
 	let showConfirmModal = $state(false);
-	let showReferenceIdModal = $state(false);
 	let onlineReferenceIdVal = $state('');
-	let refIdModalError = $state<string | null>(null);
+	let refIdError = $state<string | null>(null);
+	let accountantNarrationVal = $state('');
+	let narrationManuallyEdited = $state(false);
 	let confirmTitle = $state('');
 	let confirmMessage = $state('');
 	let confirmActionLabel = $state('');
 	let confirmIsDestructive = $state(false);
 	let targetStatusToApply = $state('');
+
+	function buildAutoNarration(mode: 'cash' | 'bank', detail: any, refVal: string): string {
+		const rawName = (detail?.headName || detail?.agentName || '').trim();
+		const headUpper = rawName ? rawName.toUpperCase() : 'CLIENT';
+		if (mode === 'cash') {
+			return `BEING CASH RECEIVED ${headUpper}`;
+		}
+		const cleanRef = (refVal || '').trim();
+		return cleanRef
+			? `BEING PAYMENT RECEIVED ${headUpper} REF:${cleanRef}`
+			: `BEING PAYMENT RECEIVED ${headUpper}`;
+	}
+
+	function syncAutoNarrationIfNeeded() {
+		if (!narrationManuallyEdited && receiptDetail) {
+			accountantNarrationVal = buildAutoNarration(destinationMode, receiptDetail, onlineReferenceIdVal);
+		}
+	}
+
+	function resetToAutoNarration() {
+		narrationManuallyEdited = false;
+		if (receiptDetail) {
+			accountantNarrationVal = buildAutoNarration(destinationMode, receiptDetail, onlineReferenceIdVal);
+		}
+	}
 
 	onMount(() => {
 		realtimeController = new ReceiptRealtimeController({
@@ -119,6 +144,17 @@
 					const pm = (receiptDetail.paymentMode || receiptDetail.paymentMethod || '').toLowerCase().trim();
 					destinationMode = pm === 'cash' ? 'cash' : 'bank';
 				}
+
+				onlineReferenceIdVal =
+					receiptDetail.paymentReference ||
+					receiptDetail.paymentReferenceId ||
+					receiptDetail.referenceId ||
+					'';
+				refIdError = null;
+				narrationManuallyEdited = false;
+				accountantNarrationVal = receiptDetail.accountantNarration?.trim()
+					? receiptDetail.accountantNarration
+					: buildAutoNarration(destinationMode, receiptDetail, onlineReferenceIdVal);
 			}
 		} catch (err: any) {
 			error = err?.message || 'Failed to load receipt details.';
@@ -138,25 +174,11 @@
 		return hasRole('accountant');
 	});
 
-	const isOnlinePayment = $derived.by(() => {
-		if (!receiptDetail) return false;
-		const pm = (
-			receiptDetail.paymentMode ||
-			receiptDetail.paymentMethod ||
-			receiptDetail.payment_mode ||
-			receiptDetail.payment_method ||
-			''
-		)
-			.toLowerCase()
-			.trim();
-		if (pm === 'cash' || pm === 'wallet' || pm.includes('wallet')) return false;
-		return true;
-	});
-
 	function requestStatusChange(newStatus: string) {
 		if (actionLoading || !receiptDetail) return;
 
 		targetStatusToApply = newStatus;
+		refIdError = null;
 
 		if (newStatus === 'success') {
 			if (destinationMode === 'cash' && !selectedCashAccountIdVal) {
@@ -167,15 +189,9 @@
 				toast.warning('Please select a Receiving Bank Account before approving.');
 				return;
 			}
-
-			if (destinationMode === 'bank' || isOnlinePayment) {
-				onlineReferenceIdVal =
-					receiptDetail.paymentReference ||
-					receiptDetail.paymentReferenceId ||
-					receiptDetail.referenceId ||
-					'';
-				refIdModalError = null;
-				showReferenceIdModal = true;
+			if (destinationMode === 'bank' && !onlineReferenceIdVal.trim()) {
+				refIdError = 'Bank Reference ID is required when crediting a Bank Account.';
+				toast.warning('Please enter a Transaction / Bank Reference ID before approving.');
 				return;
 			}
 		}
@@ -196,11 +212,11 @@
 		showConfirmModal = true;
 	}
 
-	async function executeStatusUpdate(refId?: string) {
+	async function executeStatusUpdate() {
 		if (!receiptDetail) return;
 		const statusToApply = targetStatusToApply || 'success';
 		actionLoading = true;
-		refIdModalError = null;
+		refIdError = null;
 
 		try {
 			const cashAccountId =
@@ -210,6 +226,14 @@
 			const bankId =
 				statusToApply === 'success' && destinationMode === 'bank' && selectedBankIdVal
 					? parseInt(selectedBankIdVal, 10)
+					: null;
+			const refId =
+				statusToApply === 'success' && destinationMode === 'bank'
+					? onlineReferenceIdVal.trim() || null
+					: null;
+			const accountantNarration =
+				statusToApply === 'success'
+					? (accountantNarrationVal.trim() || buildAutoNarration(destinationMode, receiptDetail, onlineReferenceIdVal))
 					: null;
 
 			const endpoint =
@@ -223,7 +247,8 @@
 					status: statusToApply,
 					cashAccountId,
 					bankId,
-					referenceId: refId || null
+					referenceId: refId,
+					accountantNarration
 				})
 			});
 			toast.success(
@@ -231,15 +256,16 @@
 					? 'Payment receipt approved and credited to destination account.'
 					: 'Payment receipt rejected.'
 			);
-			showReferenceIdModal = false;
 			showConfirmModal = false;
+			refreshNavBadges(true);
 			await fetchReceiptDetails();
 		} catch (err: any) {
 			const msg = err?.message ?? 'Failed to update payment status.';
 			toast.error(msg);
-			if (showReferenceIdModal) {
-				refIdModalError = msg;
+			if (msg.toLowerCase().includes('reference')) {
+				refIdError = msg;
 			}
+			showConfirmModal = false;
 		} finally {
 			actionLoading = false;
 		}
@@ -408,6 +434,22 @@
 							</p>
 						</div>
 					{/if}
+					{#if receiptDetail.accountantNarration && !canApproveOrReject}
+						<div class="sm:col-span-2 space-y-1">
+							<span class="text-muted-foreground block">Accountant Receipt Narration</span>
+							<p class="text-foreground text-xs leading-relaxed bg-primary/5 p-3 rounded-xl border border-primary/20 font-mono font-semibold">
+								{receiptDetail.accountantNarration}
+							</p>
+						</div>
+					{/if}
+					{#if receiptDetail.paymentReference}
+						<div class="sm:col-span-2 space-y-1">
+							<span class="text-muted-foreground block">Bank / Transaction Reference ID</span>
+							<p class="text-foreground text-xs font-mono font-semibold bg-muted/20 px-3 py-2.5 rounded-xl border border-border/40">
+								{receiptDetail.paymentReference}
+							</p>
+						</div>
+					{/if}
 					<div class="sm:col-span-2 space-y-1">
 						<span class="text-muted-foreground block">Payment Proof / Reference</span>
 						<div
@@ -444,7 +486,7 @@
 					</div>
 				</div>
 
-				<!-- Destination Cash / Bank Account Selector -->
+				<!-- Destination Cash / Bank Account Selector + Reference ID + Accountant Narration -->
 				{#if canApproveOrReject}
 					<div class="flex flex-col gap-3 pt-4 border-t border-border/40 text-xs">
 						<div class="flex flex-col gap-1.5">
@@ -456,6 +498,8 @@
 									onclick={() => {
 										destinationMode = 'cash';
 										selectedBankIdVal = '';
+										refIdError = null;
+										syncAutoNarrationIfNeeded();
 									}}
 									class="flex items-center justify-center gap-1.5 h-9.5 px-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 {destinationMode === 'cash' ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-1 ring-emerald-500/30' : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
 								>
@@ -468,6 +512,7 @@
 									onclick={() => {
 										destinationMode = 'bank';
 										selectedCashAccountIdVal = '';
+										syncAutoNarrationIfNeeded();
 									}}
 									class="flex items-center justify-center gap-1.5 h-9.5 px-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 {destinationMode === 'bank' ? 'bg-blue-50 border-blue-500 text-blue-700 ring-1 ring-blue-500/30' : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
 								>
@@ -515,7 +560,63 @@
 									{/each}
 								</select>
 							</div>
+
+							<div class="flex flex-col gap-1.5">
+								<label for="refIdInputReceipt" class="font-semibold text-muted-foreground"
+									>Enter Bank Reference ID *</label
+								>
+								<Input
+									id="refIdInputReceipt"
+									type="text"
+									placeholder="e.g. TXN-987654321"
+									disabled={actionLoading}
+									bind:value={onlineReferenceIdVal}
+									oninput={() => {
+										refIdError = null;
+										syncAutoNarrationIfNeeded();
+									}}
+									class={[
+										'h-9.5 text-xs font-mono rounded-xl',
+										refIdError ? 'border-red-500 ring-2 ring-red-500/20' : ''
+									].join(' ')}
+								/>
+								<p class="text-[11px] text-muted-foreground">
+									Unique Bank / Online Transaction Reference ID (duplicate reference IDs cannot be reused).
+								</p>
+								{#if refIdError}
+									<p class="text-[11px] font-semibold text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
+										<AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-600" />
+										<span>{refIdError}</span>
+									</p>
+								{/if}
+							</div>
 						{/if}
+
+						<div class="flex flex-col gap-1.5">
+							<div class="flex items-center justify-between">
+								<label for="accountantNarrationInput" class="font-semibold text-muted-foreground"
+									>Accountant Receipt Narration</label
+								>
+								{#if narrationManuallyEdited}
+									<button
+										type="button"
+										onclick={resetToAutoNarration}
+										class="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+									>
+										Reset to Auto
+									</button>
+								{/if}
+							</div>
+							<textarea
+								id="accountantNarrationInput"
+								rows="2"
+								disabled={actionLoading}
+								bind:value={accountantNarrationVal}
+								oninput={() => (narrationManuallyEdited = true)}
+								placeholder={buildAutoNarration(destinationMode, receiptDetail, onlineReferenceIdVal)}
+								class="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 resize-y"
+							></textarea>
+						</div>
 					</div>
 				{/if}
 
@@ -527,7 +628,7 @@
 							onclick={() => requestStatusChange('success')}
 							disabled={actionLoading ||
 								(destinationMode === 'cash' && !selectedCashAccountIdVal) ||
-								(destinationMode === 'bank' && !selectedBankIdVal)}
+								(destinationMode === 'bank' && (!selectedBankIdVal || !onlineReferenceIdVal.trim()))}
 						>
 							{#if actionLoading}
 								<RefreshCw class="h-3.5 w-3.5 animate-spin" />
@@ -558,96 +659,4 @@
 		isDestructive={confirmIsDestructive}
 		onConfirm={executeStatusUpdate}
 	/>
-
-	<!-- Online Payment Reference ID Modal -->
-	{#if showReferenceIdModal}
-		<div
-			class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200"
-		>
-			<div
-				class="bg-card border border-border rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 font-sans"
-			>
-				<div class="flex items-center justify-between border-b border-border/40 pb-3">
-					<div class="flex items-center gap-2">
-						<CreditCard class="h-5 w-5 text-primary" />
-						<h3 class="text-base font-bold text-foreground">Enter Bank Reference ID</h3>
-					</div>
-					<button
-						onclick={() => (showReferenceIdModal = false)}
-						class="p-1 text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer"
-					>
-						<X class="h-4 w-4" />
-					</button>
-				</div>
-
-				<p class="text-xs text-muted-foreground leading-relaxed">
-					Please enter the unique Bank / Online Transaction Reference ID for Receipt <span
-						class="font-semibold text-foreground font-mono"
-						>{receiptDetail?.documentNumber || receiptDetail?.receiptId || `#${receiptId}`}</span
-					>. Duplicate reference IDs are strictly prohibited and cannot be reused.
-				</p>
-
-				<form
-					onsubmit={(e) => {
-						e.preventDefault();
-						if (!onlineReferenceIdVal.trim()) {
-							toast.error('Bank Reference ID is required for online payments.');
-							return;
-						}
-						targetStatusToApply = 'success';
-						executeStatusUpdate(onlineReferenceIdVal.trim());
-					}}
-					class="space-y-4"
-				>
-					<div class="space-y-1.5">
-						<label for="refIdInputReceipt" class="text-xs font-semibold text-foreground"
-							>Transaction Reference ID *</label
-						>
-						<Input
-							id="refIdInputReceipt"
-							type="text"
-							placeholder="e.g. TXN-987654321"
-							bind:value={onlineReferenceIdVal}
-							oninput={() => (refIdModalError = null)}
-							required
-							class={[
-								'text-xs font-mono',
-								refIdModalError ? 'border-red-500 ring-2 ring-red-500/20' : ''
-							].join(' ')}
-						/>
-						{#if refIdModalError}
-							<p
-								class="text-[11px] font-semibold text-red-600 flex items-center gap-1 mt-1.5 animate-in fade-in duration-150"
-							>
-								<AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-600" />
-								<span>{refIdModalError}</span>
-							</p>
-						{/if}
-					</div>
-
-					<div class="flex items-center justify-end gap-2 pt-3 border-t border-border/40">
-						<Button
-							type="button"
-							variant="outline"
-							class="rounded-xl h-9 text-xs cursor-pointer"
-							disabled={actionLoading}
-							onclick={() => (showReferenceIdModal = false)}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="submit"
-							class="rounded-xl h-9 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-							disabled={actionLoading || !onlineReferenceIdVal.trim()}
-						>
-							{#if actionLoading}
-								<RefreshCw class="h-3.5 w-3.5 mr-1.5 animate-spin" />
-							{/if}
-							Confirm & Approve Payment
-						</Button>
-					</div>
-				</form>
-			</div>
-		</div>
-	{/if}
 </div>

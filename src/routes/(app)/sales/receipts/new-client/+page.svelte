@@ -68,8 +68,42 @@
 	let amount = $state<string>('');
 	let referenceId = $state('');
 	let description = $state('');
+	let narrationManuallyEdited = $state(false);
 	let paymentProof = $state<string | null>(null);
 	let paymentProofFile = $state<File | null>(null);
+
+	function buildAutoClientNarration(
+		destType: 'account' | 'bank',
+		clientName: string | undefined | null,
+		refVal: string
+	): string {
+		const upperName = (clientName || '').trim().toUpperCase() || 'CLIENT';
+		if (destType === 'account') {
+			return `BEING CASH RECEIVED ${upperName}`;
+		}
+		const cleanRef = (refVal || '').trim();
+		return cleanRef
+			? `BEING PAYMENT RECEIVED ${upperName} REF:${cleanRef}`
+			: `BEING PAYMENT RECEIVED ${upperName}`;
+	}
+
+	function resetToAutoNarration() {
+		narrationManuallyEdited = false;
+		if (selectedClient) {
+			description = buildAutoClientNarration(destinationType, selectedClient.name, referenceId);
+		} else {
+			description = '';
+		}
+	}
+
+	$effect(() => {
+		const clientName = selectedClient?.name;
+		const mode = destinationType;
+		const ref = referenceId;
+		if (!narrationManuallyEdited) {
+			description = clientName ? buildAutoClientNarration(mode, clientName, ref) : '';
+		}
+	});
 
 	// Execution State
 	let isLoadingInitial = $state(true);
@@ -379,6 +413,7 @@
 		amount = '';
 		referenceId = '';
 		description = '';
+		narrationManuallyEdited = false;
 		paymentProof = null;
 		paymentProofFile = null;
 		if (selectedSalesmanId) {
@@ -818,15 +853,27 @@
 
 				<!-- Description / Narration -->
 				<div class="space-y-1.5 pt-1">
-					<label for="receiptDescription" class="text-xs font-semibold text-foreground">
-						Narration / Description (Optional)
-					</label>
+					<div class="flex items-center justify-between">
+						<label for="receiptDescription" class="text-xs font-semibold text-foreground">
+							Narration / Description (Optional)
+						</label>
+						{#if narrationManuallyEdited}
+							<button
+								type="button"
+								onclick={resetToAutoNarration}
+								class="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+							>
+								Reset to Auto
+							</button>
+						{/if}
+					</div>
 					<textarea
 						id="receiptDescription"
 						rows="2"
 						bind:value={description}
-						placeholder={selectedClient ? `Payment collection from ${selectedClient.name}...` : 'Enter receipt narrative or notes...'}
-						class="w-full text-xs bg-background border border-border rounded-xl px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+						oninput={() => (narrationManuallyEdited = true)}
+						placeholder={selectedClient ? buildAutoClientNarration(destinationType, selectedClient.name, referenceId) : 'Enter receipt narrative or notes...'}
+						class="w-full text-xs font-mono bg-background border border-border rounded-xl px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 					></textarea>
 				</div>
 

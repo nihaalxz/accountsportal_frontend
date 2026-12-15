@@ -13,7 +13,8 @@
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { addToast } from '$lib/stores/toast';
-	import { Landmark, Power, Pencil, Clock, Check, X, Plus, AlertTriangle, Loader2, RefreshCw } from 'lucide-svelte';
+	import { refreshNavBadges } from '$lib/stores/nav-badges';
+	import { Landmark, Power, Pencil, Clock, Check, X, Plus, AlertTriangle, Loader2, RefreshCw, Wallet, CheckCircle2 } from 'lucide-svelte';
 
 	// ── Types ──────────────────────────────────────────────────────────────────
 	interface PendingItem {
@@ -43,6 +44,17 @@
 	let correlationId = $state('');
 	let activeTab = $state<'list' | 'pending'>('list');
 	let approvingId = $state<number | null>(null);
+
+	// KPI Metrics
+	const totalBanksCount = $derived(banks.length);
+	const activeBanksCount = $derived(banks.filter((b) => b.isActive).length);
+	const inactiveBanksCount = $derived(banks.filter((b) => !b.isActive).length);
+	const totalBankBalance = $derived(
+		banks.reduce((sum, b) => sum + (Number(b.currentBalance) || 0), 0)
+	);
+	const activeBankBalance = $derived(
+		banks.filter((b) => b.isActive).reduce((sum, b) => sum + (Number(b.currentBalance) || 0), 0)
+	);
 
 	// Safe UI Account Number Masking (last 4 digits visible)
 	function maskAccountNumber(num: string): string {
@@ -104,6 +116,7 @@
 		try {
 			await apiFetch(`api/pending-approvals/${item.id}/approve`, { method: 'POST' });
 			addToast('Bank account approved and registered.', 'success');
+			refreshNavBadges(true);
 			await Promise.all([loadBanks(), loadPending()]);
 		} catch (err: any) {
 			addToast(err.message || 'Approval failed.', 'error');
@@ -117,6 +130,7 @@
 		try {
 			await apiFetch(`api/pending-approvals/${item.id}/reject`, { method: 'POST' });
 			addToast('Request rejected.', 'success');
+			refreshNavBadges(true);
 			await loadPending();
 		} catch (err: any) {
 			addToast(err.message || 'Rejection failed.', 'error');
@@ -201,6 +215,7 @@
 				});
 				addToast(`Bank account registration submitted for master accountant approval.`, 'success');
 				resetForm();
+				refreshNavBadges(true);
 				await loadPending();
 			}
 		} catch (err: any) {
@@ -287,6 +302,52 @@
 			>
 				<RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" /> Reload
 			</Button>
+		</div>
+	</div>
+
+	<!-- KPI Summary Cards -->
+	<div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+			<div class="flex items-center justify-between">
+				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Bank Accounts</span>
+				<div class="p-2 rounded-xl bg-primary/10 text-primary">
+					<Landmark class="h-4 w-4" />
+				</div>
+			</div>
+			<span class="text-2xl font-bold tracking-tight text-foreground block">{totalBanksCount.toLocaleString()}</span>
+			<span class="text-[10px] text-muted-foreground block">
+				{activeBanksCount} active · {inactiveBanksCount} inactive
+			</span>
+		</div>
+
+		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+			<div class="flex items-center justify-between">
+				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Total Bank Balance</span>
+				<div class="p-2 rounded-xl {totalBankBalance >= 0 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}">
+					<Wallet class="h-4 w-4" />
+				</div>
+			</div>
+			<span class="text-lg font-bold font-mono block {totalBankBalance >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+				<MoneyDisplay amount={totalBankBalance} currency="BHD" />
+			</span>
+			<span class="text-[10px] text-muted-foreground block">
+				Combined treasury bank balance
+			</span>
+		</div>
+
+		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-1">
+			<div class="flex items-center justify-between">
+				<span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">Active Banks Balance</span>
+				<div class="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
+					<CheckCircle2 class="h-4 w-4" />
+				</div>
+			</div>
+			<span class="text-lg font-bold font-mono block text-sky-600 dark:text-sky-400">
+				<MoneyDisplay amount={activeBankBalance} currency="BHD" />
+			</span>
+			<span class="text-[10px] text-muted-foreground block">
+				From {activeBanksCount} active bank {activeBanksCount === 1 ? 'profile' : 'profiles'}
+			</span>
 		</div>
 	</div>
 

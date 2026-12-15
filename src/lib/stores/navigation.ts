@@ -21,7 +21,8 @@ import {
 	BookUser,
 	CreditCard,
 	RotateCcw,
-	Mail
+	Mail,
+	CalendarOff
 } from 'lucide-svelte';
 
 export interface NavigationItem {
@@ -162,7 +163,8 @@ export const navigationItems: NavigationItem[] = [
 		children: [
 			{ label: 'Accounts Staff', route: '/staffs/accounts' },
 			{ label: 'Sales Staff', route: '/staffs/sales' },
-			{ label: 'Operational Staff', route: '/staffs/operational' }
+			{ label: 'Operational Staff', route: '/staffs/operational' },
+			{ label: 'HR Staff', route: '/staffs/hr' }
 		]
 	},
 	{
@@ -171,10 +173,16 @@ export const navigationItems: NavigationItem[] = [
 		icon: Wallet,
 		requiredRole: 'accounts',
 		children: [
+			{ label: 'Payout Requests', route: '/payroll/payout-requests' },
 			{ label: 'Salary Wallets', route: '/payroll/wallets' },
 			{ label: 'Salary Profiles', route: '/payroll/salary-profiles' },
 			{ label: 'Payroll History', route: '/payroll/history' }
 		]
+	},
+	{
+		label: 'Leave Request',
+		route: '/leave-requests',
+		icon: CalendarOff
 	},
 	{
 		label: 'Email',

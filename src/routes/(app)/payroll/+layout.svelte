@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { CreditCard, Wallet, History, ShieldAlert } from 'lucide-svelte';
+	import { CreditCard, Wallet, History, ShieldAlert, Clock } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
 
 	let { children } = $props();
 
 	const tabs = [
+		{ label: 'Payout Requests', route: '/payroll/payout-requests', icon: Clock },
 		{ label: 'Salary Wallets', route: '/payroll/wallets', icon: Wallet },
 		{ label: 'Salary Profiles', route: '/payroll/salary-profiles', icon: CreditCard },
 		{ label: 'Payroll History', route: '/payroll/history', icon: History }

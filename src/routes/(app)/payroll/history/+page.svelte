@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { getSalaryPayments } from '$features/payroll/services/payroll-api';
+	import { getSalaryPayments, updateSalaryPaymentStatus } from '$features/payroll/services/payroll-api';
 	import type { SalaryPayment } from '$features/payroll/types';
+	import AssignSalaryAccountModal from '$features/payroll/components/AssignSalaryAccountModal.svelte';
 	import PaginationBar from '$lib/components/PaginationBar.svelte';
 	import { paginate } from '$lib/utils/pagination';
 	import { previewDocument } from '$lib/utils/preview-document';
+	import { hasRole } from '$lib/stores/auth';
 	import { toast } from '$lib/stores/toast';
 	import {
 		History,
@@ -16,7 +18,8 @@
 		Building2,
 		Landmark,
 		Printer,
-		Download
+		Download,
+		Check
 	} from 'lucide-svelte';
 
 	let loading = $state(true);
@@ -31,6 +34,8 @@
 	let pageSize = $state<number>(20);
 
 	let selectedPayment = $state<SalaryPayment | null>(null);
+	let assignTarget = $state<SalaryPayment | null>(null);
+	let actionBusyId = $state<number | null>(null);
 
 	onMount(async () => {
 		await loadHistory();
@@ -83,6 +88,40 @@
 		toast.info('Generating PDF salary slip...');
 		await previewDocument('receipt', 'salary-slip', p.id);
 	}
+
+	async function handleMasterApprove(p: SalaryPayment) {
+		actionBusyId = p.id;
+		try {
+			await updateSalaryPaymentStatus(p.id, { status: 'Paid' });
+			toast.success(`Approved and paid salary payout for ${p.employeeName}.`);
+			selectedPayment = null;
+			await loadHistory();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to approve salary payout.');
+		} finally {
+			actionBusyId = null;
+		}
+	}
+
+	async function handleMasterReject(p: SalaryPayment) {
+		actionBusyId = p.id;
+		try {
+			await updateSalaryPaymentStatus(p.id, { status: 'Cancelled', remarks: 'Cancelled by Master Accountant' });
+			toast.success(`Cancelled salary payout #${p.id}.`);
+			selectedPayment = null;
+			await loadHistory();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to cancel salary payout.');
+		} finally {
+			actionBusyId = null;
+		}
+	}
+
+	function statusLabel(st: string) {
+		if (st === 'PendingAccount') return 'Needs Account';
+		if (st === 'Pending') return 'Pending Approval';
+		return st;
+	}
 </script>
 
 <div class="space-y-6">
@@ -126,8 +165,9 @@
 				class="h-9 px-3 rounded-xl border border-input bg-background text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 			>
 				<option value="all">All Statuses</option>
+				<option value="PendingAccount">Needs Account</option>
+				<option value="Pending">Pending Approval</option>
 				<option value="Paid">Paid</option>
-				<option value="Pending">Pending</option>
 				<option value="Cancelled">Cancelled</option>
 			</select>
 
@@ -223,10 +263,13 @@
 									<div class="flex items-center gap-1.5">
 										{#if methodStr === 'Cash Account'}
 											<Landmark class="h-3.5 w-3.5 text-amber-500" />
-										{:else}
+											<span>{methodStr}</span>
+										{:else if methodStr === 'Bank Account'}
 											<Building2 class="h-3.5 w-3.5 text-blue-500" />
+											<span>{methodStr}</span>
+										{:else}
+											<span class="italic text-muted-foreground">Unassigned</span>
 										{/if}
-										<span>{methodStr}</span>
 									</div>
 								</td>
 								<td class="py-3.5 px-4 text-muted-foreground">
@@ -239,23 +282,55 @@
 									<span
 										class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase
 										{statusStr === 'Paid' ? 'bg-emerald-500/10 text-emerald-600' : ''}
+										{statusStr === 'PendingAccount' ? 'bg-blue-500/10 text-blue-600' : ''}
 										{statusStr === 'Pending' ? 'bg-amber-500/10 text-amber-600' : ''}
 										{statusStr === 'Cancelled' ? 'bg-destructive/10 text-destructive' : ''}"
 									>
-										{statusStr}
+										{statusLabel(statusStr)}
 									</span>
 								</td>
 								<td class="py-3.5 px-4 text-muted-foreground">
 									{new Date(p.paymentDate).toLocaleDateString()}
 								</td>
 								<td class="py-3.5 px-4 text-center" onclick={(e) => e.stopPropagation()}>
-									<button
-										onclick={() => exportSalarySlipPdf(p)}
-										title="Export Salary Slip PDF"
-										class="p-1.5 rounded-lg border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-									>
-										<Printer class="h-4 w-4 text-amber-600" />
-									</button>
+									<div class="inline-flex items-center gap-1.5">
+										{#if hasRole('accounts') && (statusStr === 'PendingAccount' || statusStr === 'Pending')}
+											<button
+												type="button"
+												onclick={() => (assignTarget = p)}
+												class="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+											>
+												{statusStr === 'PendingAccount' ? 'Assign Account' : 'Change'}
+											</button>
+										{/if}
+										{#if hasRole('master_accountant') && statusStr === 'Pending'}
+											<button
+												type="button"
+												disabled={actionBusyId === p.id}
+												onclick={() => handleMasterApprove(p)}
+												title="Approve & Pay"
+												class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+											>
+												Approve
+											</button>
+											<button
+												type="button"
+												disabled={actionBusyId === p.id}
+												onclick={() => handleMasterReject(p)}
+												title="Reject Payout"
+												class="px-2 py-1 rounded-lg border border-rose-300 text-rose-600 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+											>
+												Reject
+											</button>
+										{/if}
+										<button
+											onclick={() => exportSalarySlipPdf(p)}
+											title="Export Salary Slip PDF"
+											class="p-1.5 rounded-lg border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+										>
+											<Printer class="h-4 w-4 text-amber-600" />
+										</button>
+									</div>
 								</td>
 							</tr>
 						{/each}
@@ -362,7 +437,7 @@
 					</div>
 					<div class="flex justify-between">
 						<span>Status:</span>
-						<span class="font-bold text-emerald-600">{statusStr}</span>
+						<span class="font-bold text-foreground">{statusLabel(statusStr)}</span>
 					</div>
 					{#if p.remarks}
 						<div class="pt-1">
@@ -372,21 +447,55 @@
 					{/if}
 				</div>
 			</div>
-			<div class="p-4 border-t border-border bg-muted/10 flex items-center justify-between">
+			<div class="p-4 border-t border-border bg-muted/10 flex flex-wrap items-center justify-between gap-2">
 				<button
 					onclick={() => exportSalarySlipPdf(p)}
-					class="h-9 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-2 shadow-xs"
+					class="h-9 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
 				>
 					<Printer class="h-4 w-4" />
-					<span>Export Salary Slip PDF</span>
+					<span>PDF Slip</span>
 				</button>
-				<button
-					onclick={() => (selectedPayment = null)}
-					class="h-9 px-4 rounded-xl border border-border text-xs font-bold hover:bg-muted transition-colors cursor-pointer"
-				>
-					Close
-				</button>
+				<div class="flex items-center gap-2">
+					{#if hasRole('accounts') && (statusStr === 'PendingAccount' || statusStr === 'Pending')}
+						<button
+							type="button"
+							onclick={() => {
+								assignTarget = p;
+								selectedPayment = null;
+							}}
+							class="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer"
+						>
+							{statusStr === 'PendingAccount' ? 'Assign Account' : 'Change Account'}
+						</button>
+					{/if}
+					{#if hasRole('master_accountant') && statusStr === 'Pending'}
+						<button
+							type="button"
+							disabled={actionBusyId === p.id}
+							onclick={() => handleMasterApprove(p)}
+							class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+						>
+							<Check class="h-3.5 w-3.5" />
+							<span>Approve & Pay</span>
+						</button>
+					{/if}
+					<button
+						onclick={() => (selectedPayment = null)}
+						class="h-9 px-4 rounded-xl border border-border text-xs font-bold hover:bg-muted transition-colors cursor-pointer"
+					>
+						Close
+					</button>
+				</div>
 			</div>
 		</div>
 	</div>
 {/if}
+
+<AssignSalaryAccountModal
+	payment={assignTarget}
+	onClose={() => (assignTarget = null)}
+	onAssigned={(updated) => {
+		toast.success(`Assigned account to ${updated.employeeName}'s payout. Sent for Master Accountant approval.`);
+		loadHistory();
+	}}
+/>

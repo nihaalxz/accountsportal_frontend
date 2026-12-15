@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { getJournalEntries } from '$features/journal-entries/api';
 	import type { JournalEntryResponse } from '$features/journal-entries/types';
-	import { JOURNAL_STATUS_LABELS } from '$features/journal-entries/types';
+	import { JOURNAL_STATUS_LABELS, formatPartyTypeLabel } from '$features/journal-entries/types';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import FinancialTableSkeleton from '$lib/components/financial/FinancialTableSkeleton.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
@@ -79,7 +79,7 @@
 		<div class="flex flex-col gap-1">
 			<h1 class="text-xl font-bold text-foreground">Party Transfer Journals</h1>
 			<p class="text-xs text-muted-foreground">
-				Record and approve direct wallet value transfers between customer heads, travel agents, and suppliers.
+				Record and approve direct value transfers between customer heads, travel agents, suppliers, bank accounts, and cash accounts.
 			</p>
 		</div>
 		<Button
@@ -165,11 +165,11 @@
 									<td class="p-4">{new Date(j.createdAt).toLocaleDateString()}</td>
 									<td class="p-4">
 										<div class="font-semibold text-foreground">{j.debitPartyName}</div>
-										<div class="text-[10px] text-muted-foreground capitalize">{j.debitPartyType}</div>
+										<div class="text-[10px] text-muted-foreground">{formatPartyTypeLabel(j.debitPartyType)}</div>
 									</td>
 									<td class="p-4">
 										<div class="font-semibold text-foreground">{j.creditPartyName}</div>
-										<div class="text-[10px] text-muted-foreground capitalize">{j.creditPartyType}</div>
+										<div class="text-[10px] text-muted-foreground">{formatPartyTypeLabel(j.creditPartyType)}</div>
 									</td>
 									<td class="p-4 text-right font-bold text-foreground">
 										<MoneyDisplay amount={j.amount} />

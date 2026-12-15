@@ -13,6 +13,7 @@
 	} from '$features/expenses/api';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
+	import { getTransactionById } from '$features/financial-transactions/api';
 	import type { ExpenseResponse, ExpenseHeaderResponse } from '$features/expenses/types';
 	import {
 		canSubmitExpense,
@@ -38,6 +39,8 @@
 	let category = $state<ExpenseHeaderResponse | null>(null);
 	let sourceAccountName = $state('');
 	let sourceBankName = $state('');
+	let contraSourceLabel = $state('');
+	let contraDestinationLabel = $state('');
 
 	let loading = $state(true);
 	let errorMsg = $state<string | null>(null);
@@ -71,24 +74,88 @@
 				category = null;
 			}
 
-			// Resolve payment source
-			if (exp.sourceAccountId) {
+			let cashAccs: Awaited<ReturnType<typeof getAccounts>> = [];
+			let bankAccs: Awaited<ReturnType<typeof getBanks>> = [];
+
+			if (exp.sourceAccountId || (category?.category || '').toLowerCase() === 'contra') {
 				try {
-					const cashAccs = await getAccounts(abortController.signal);
-					const match = cashAccs.find((a) => a.id === exp.sourceAccountId);
-					sourceAccountName = match ? match.name : `Cash Account #${exp.sourceAccountId}`;
+					cashAccs = await getAccounts(abortController.signal);
+					if (exp.sourceAccountId) {
+						const match = cashAccs.find((a) => a.id === exp.sourceAccountId);
+						sourceAccountName = match ? match.name : `Cash Account #${exp.sourceAccountId}`;
+					}
 				} catch {
-					sourceAccountName = `Cash Account #${exp.sourceAccountId}`;
+					if (exp.sourceAccountId) sourceAccountName = `Cash Account #${exp.sourceAccountId}`;
 				}
 			}
 
-			if (exp.sourceBankId) {
+			if (exp.sourceBankId || (category?.category || '').toLowerCase() === 'contra') {
 				try {
-					const bankAccs = await getBanks(abortController.signal);
-					const match = bankAccs.find((b) => b.id === exp.sourceBankId);
-					sourceBankName = match ? match.bankName : `Bank Account #${exp.sourceBankId}`;
+					bankAccs = await getBanks(abortController.signal);
+					if (exp.sourceBankId) {
+						const match = bankAccs.find((b) => b.id === exp.sourceBankId);
+						sourceBankName = match ? match.bankName : `Bank Account #${exp.sourceBankId}`;
+					}
 				} catch {
-					sourceBankName = `Bank Account #${exp.sourceBankId}`;
+					if (exp.sourceBankId) sourceBankName = `Bank Account #${exp.sourceBankId}`;
+				}
+			}
+
+			contraSourceLabel = '';
+			contraDestinationLabel = '';
+			const isContraExp =
+				(category?.category || '').toLowerCase() === 'contra' ||
+				(exp.correlationId || '').startsWith('ContraTransfer_');
+
+			if (isContraExp) {
+				const corrMatch = exp.correlationId?.match(/^ContraTransfer_(\d+)$/);
+				const notesMatch = exp.notes?.match(/Contra Transfer #(\d+)/i);
+				const linkedTxId =
+					exp.postedTransactionId ||
+					(corrMatch?.[1] ? parseInt(corrMatch[1], 10) : null) ||
+					(notesMatch?.[1] ? parseInt(notesMatch[1], 10) : null);
+
+				if (linkedTxId) {
+					try {
+						const tx = await getTransactionById(linkedTxId, abortController.signal);
+						if (tx.sourceBankId) {
+							const bName =
+								tx.sourceBankName ||
+								bankAccs.find((b) => b.id === tx.sourceBankId)?.bankName ||
+								`Bank #${tx.sourceBankId}`;
+							contraSourceLabel = `Bank Account: ${bName}`;
+						} else if (tx.sourceAccountId) {
+							const aName =
+								tx.sourceAccountName ||
+								cashAccs.find((a) => a.id === tx.sourceAccountId)?.name ||
+								`Cash Account #${tx.sourceAccountId}`;
+							contraSourceLabel = `Cash Point: ${aName}`;
+						}
+
+						if (tx.destinationBankId) {
+							const bName =
+								tx.destinationBankName ||
+								bankAccs.find((b) => b.id === tx.destinationBankId)?.bankName ||
+								`Bank #${tx.destinationBankId}`;
+							contraDestinationLabel = `Bank Account: ${bName}`;
+						} else if (tx.destinationAccountId) {
+							const aName =
+								tx.destinationAccountName ||
+								cashAccs.find((a) => a.id === tx.destinationAccountId)?.name ||
+								`Cash Account #${tx.destinationAccountId}`;
+							contraDestinationLabel = `Cash Point: ${aName}`;
+						}
+					} catch {
+						// Fallback to notes parsing below
+					}
+				}
+
+				if (!contraDestinationLabel && exp.notes) {
+					const arrowMatch = exp.notes.match(/:\s*(.+?)\s*->\s*(.+)$/);
+					if (arrowMatch?.[1] && arrowMatch[2]) {
+						if (!contraSourceLabel) contraSourceLabel = arrowMatch[1].trim();
+						contraDestinationLabel = arrowMatch[2].trim();
+					}
 				}
 			}
 		} catch (err: any) {
@@ -184,7 +251,7 @@
 			class="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
 		>
 			<ArrowLeft class="h-3.5 w-3.5" />
-			Back to Expense Claims
+			Back to Payments
 		</button>
 
 		<!-- Actions -->
@@ -269,7 +336,11 @@
 								>
 									Voucher #{expense.expenseNumber}
 								</span>
-								{#if getBucketDirection(category?.category || '') === 'incoming'}
+								{#if (category?.category || '').toLowerCase() === 'contra'}
+									<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-600 border border-purple-500/20">
+										Contra Transfer
+									</span>
+								{:else if getBucketDirection(category?.category || '') === 'incoming'}
 									<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
 										Incoming Receipt
 									</span>
@@ -315,25 +386,54 @@
 								<MoneyDisplay amount={expense.amount} />
 							</p>
 						</div>
-						<div class="space-y-1">
-							<span class="text-muted-foreground font-semibold">Payment Source</span>
-							<p class="font-bold text-foreground">
-								{#if expense.paymentMethod === 'cash'}
-									Cash Point: {sourceAccountName || 'Unknown'}
-								{:else if expense.paymentMethod === 'bank' || expense.paymentMethod === 'bank_transfer'}
-									Bank Account: {sourceBankName || 'Unknown'}
-								{:else}
-									{PAYMENT_METHOD_LABELS[expense.paymentMethod] ||
-										expense.paymentMethod}
-								{/if}
-							</p>
-						</div>
-						<div class="space-y-1">
-							<span class="text-muted-foreground font-semibold">Expense Date</span>
-							<p class="font-bold text-foreground">
-								{expense.expenseDate ? formatDateOnly(expense.expenseDate) : '—'}
-							</p>
-						</div>
+						{#if (category?.category || '').toLowerCase() === 'contra' || contraDestinationLabel}
+							<div class="space-y-1">
+								<span class="text-muted-foreground font-semibold">Source (From)</span>
+								<p class="font-bold text-foreground">
+									{#if contraSourceLabel}
+										{contraSourceLabel}
+									{:else if expense.paymentMethod === 'cash'}
+										Cash Point: {sourceAccountName || 'Unknown'}
+									{:else if expense.paymentMethod === 'bank' || expense.paymentMethod === 'bank_transfer'}
+										Bank Account: {sourceBankName || 'Unknown'}
+									{:else}
+										{PAYMENT_METHOD_LABELS[expense.paymentMethod] || expense.paymentMethod}
+									{/if}
+								</p>
+							</div>
+							<div class="space-y-1">
+								<span class="text-muted-foreground font-semibold">Destination (To)</span>
+								<p class="font-bold text-foreground">
+									{contraDestinationLabel || '—'}
+								</p>
+							</div>
+							<div class="space-y-1">
+								<span class="text-muted-foreground font-semibold">Payment Date</span>
+								<p class="font-bold text-foreground">
+									{expense.expenseDate ? formatDateOnly(expense.expenseDate) : '—'}
+								</p>
+							</div>
+						{:else}
+							<div class="space-y-1">
+								<span class="text-muted-foreground font-semibold">Payment Source</span>
+								<p class="font-bold text-foreground">
+									{#if expense.paymentMethod === 'cash'}
+										Cash Point: {sourceAccountName || 'Unknown'}
+									{:else if expense.paymentMethod === 'bank' || expense.paymentMethod === 'bank_transfer'}
+										Bank Account: {sourceBankName || 'Unknown'}
+									{:else}
+										{PAYMENT_METHOD_LABELS[expense.paymentMethod] ||
+											expense.paymentMethod}
+									{/if}
+								</p>
+							</div>
+							<div class="space-y-1">
+								<span class="text-muted-foreground font-semibold">Payment Date</span>
+								<p class="font-bold text-foreground">
+									{expense.expenseDate ? formatDateOnly(expense.expenseDate) : '—'}
+								</p>
+							</div>
+						{/if}
 					</div>
 
 					{#if expense.notes}
@@ -342,6 +442,15 @@
 								>Notes / Purpose Details</span
 							>
 							<p class="text-foreground leading-relaxed">{expense.notes}</p>
+						</div>
+					{/if}
+
+					{#if expense.rejectionReason}
+						<div class="pt-4 border-t border-border space-y-1.5 text-xs">
+							<span class="text-muted-foreground font-semibold">Rejection Reason</span>
+							<p class="text-rose-700 dark:text-rose-400 italic leading-relaxed">
+								"{expense.rejectionReason}"
+							</p>
 						</div>
 					{/if}
 				</div>

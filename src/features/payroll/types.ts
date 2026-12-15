@@ -82,7 +82,7 @@ export interface SalaryPayment {
 	allowance: number;
 	deduction: number;
 	netSalary: number;
-	paymentMethod: 'Cash Account' | 'Bank Account';
+	paymentMethod: 'Unassigned' | 'Cash Account' | 'Bank Account';
 	cashAccountId?: number | null;
 	cashAccountName?: string | null;
 	bankAccountId?: number | null;
@@ -90,7 +90,7 @@ export interface SalaryPayment {
 	transactionReference: string;
 	paymentDate: string;
 	paidByUserId: number;
-	status: 'Pending' | 'Paid' | 'Cancelled';
+	status: 'PendingAccount' | 'Pending' | 'Paid' | 'Cancelled';
 	remarks?: string | null;
 	createdAt: string;
 	updatedAt?: string | null;
@@ -106,14 +106,22 @@ export interface CreateSalaryPaymentPayload {
 	bonus: number;
 	allowance: number;
 	deduction: number;
-	paymentMethod: 'Cash Account' | 'Bank Account';
+	paymentMethod?: 'Unassigned' | 'Cash Account' | 'Bank Account' | null;
 	cashAccountId?: number | null;
 	bankAccountId?: number | null;
 	transactionReference?: string;
 	paymentDate: string;
-	status: 'Pending' | 'Paid';
+	status?: 'PendingAccount' | 'Pending' | 'Paid';
 	remarks?: string;
 	payoutType?: 'SalaryPayout' | 'Advance' | 'ExtraIncentive';
+}
+
+export interface AssignSalaryPaymentAccountPayload {
+	paymentMethod: 'Cash Account' | 'Bank Account';
+	cashAccountId?: number | null;
+	bankAccountId?: number | null;
+	transactionReference?: string;
+	remarks?: string;
 }
 
 export interface UpdateSalaryPaymentStatusPayload {

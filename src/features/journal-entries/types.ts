@@ -4,6 +4,7 @@
  */
 
 export type JournalStatus = 'pending' | 'approved' | 'rejected';
+export type JournalEntryMode = 'transfer' | 'direct_settlement' | 'direct_reversal';
 
 export interface JournalEntryResponse {
 	id: number;
@@ -26,6 +27,7 @@ export interface JournalEntryResponse {
 	createdAt: string;
 	updatedAt: string;
 	rowVersion?: string; // Mapped dynamically in frontend if loaded
+	entryMode?: JournalEntryMode;
 }
 
 export interface CreateJournalEntryRequest {
@@ -35,13 +37,33 @@ export interface CreateJournalEntryRequest {
 	creditPartyId: number;
 	amount: number;
 	note: string | null;
+	entryMode?: JournalEntryMode;
 }
+
+export const JOURNAL_ENTRY_MODE_LABELS: Record<JournalEntryMode, string> = {
+	transfer: 'Standard Wallet Transfer (− / +)',
+	direct_settlement: 'Customer Paid Supplier Directly (+ / +)',
+	direct_reversal: 'Undo Direct Payment (− / −)'
+};
 
 export const JOURNAL_STATUS_LABELS: Record<JournalStatus, string> = {
 	pending: 'Pending Approval',
 	approved: 'Approved (Transferred)',
 	rejected: 'Rejected'
 };
+
+export const PARTY_TYPE_LABELS: Record<string, string> = {
+	agent: 'Agent',
+	supplier: 'Supplier',
+	head: 'Customer',
+	bank: 'Bank Account',
+	cash: 'Cash Account'
+};
+
+export function formatPartyTypeLabel(partyType: string | null | undefined): string {
+	if (!partyType) return '';
+	return PARTY_TYPE_LABELS[partyType.toLowerCase()] || partyType;
+}
 
 export function canSubmitJournal(status: string): boolean {
 	return status === 'draft';

@@ -9,7 +9,7 @@
 		rejectJournalEntry
 	} from '$features/journal-entries/api';
 	import type { JournalEntryResponse } from '$features/journal-entries/types';
-	import { JOURNAL_STATUS_LABELS } from '$features/journal-entries/types';
+	import { JOURNAL_STATUS_LABELS, JOURNAL_ENTRY_MODE_LABELS, formatPartyTypeLabel } from '$features/journal-entries/types';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import Spinner from '$lib/components/Spinner.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
@@ -202,13 +202,15 @@
 						<div class="flex flex-col md:flex-row items-center justify-between gap-6 py-4 px-2">
 							<!-- Sender Card -->
 							<div class="flex-1 w-full p-4 bg-muted/20 border border-border/80 rounded-xl space-y-2 text-center md:text-left">
-								<div class="text-[10px] uppercase font-bold text-rose-600 dark:text-rose-400 tracking-wider">Debit Source (Sender)</div>
-								<div class="text-base font-bold text-foreground">{journal.debitPartyName}</div>
-								<div class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground capitalize">
-									{journal.debitPartyType}
+								<div class="text-[10px] uppercase font-bold tracking-wider {journal.entryMode === 'direct_settlement' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+									{journal.entryMode === 'direct_settlement' ? 'Paid / Settled (Green +)' : journal.entryMode === 'direct_reversal' ? 'Reversed / Charged (Red −)' : 'Debit Source (Sender)'}
 								</div>
-								<div class="text-xs text-rose-600 font-bold pt-2">
-									- <MoneyDisplay amount={journal.amount} />
+								<div class="text-base font-bold text-foreground">{journal.debitPartyName}</div>
+								<div class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground">
+									{formatPartyTypeLabel(journal.debitPartyType)}
+								</div>
+								<div class="text-xs font-bold pt-2 {journal.entryMode === 'direct_settlement' ? 'text-emerald-600' : 'text-rose-600'}">
+									{journal.entryMode === 'direct_settlement' ? '+' : '-'} <MoneyDisplay amount={journal.amount} />
 								</div>
 							</div>
 
@@ -220,13 +222,15 @@
 
 							<!-- Receiver Card -->
 							<div class="flex-1 w-full p-4 bg-muted/20 border border-border/80 rounded-xl space-y-2 text-center md:text-left">
-								<div class="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400 tracking-wider">Credit Destination (Receiver)</div>
-								<div class="text-base font-bold text-foreground">{journal.creditPartyName}</div>
-								<div class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground capitalize">
-									{journal.creditPartyType}
+								<div class="text-[10px] uppercase font-bold tracking-wider {journal.entryMode !== 'direct_reversal' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+									{journal.entryMode === 'direct_settlement' ? 'Paid / Settled (Green +)' : journal.entryMode === 'direct_reversal' ? 'Reversed / Charged (Red −)' : 'Credit Destination (Receiver)'}
 								</div>
-								<div class="text-xs text-emerald-600 font-bold pt-2">
-									+ <MoneyDisplay amount={journal.amount} />
+								<div class="text-base font-bold text-foreground">{journal.creditPartyName}</div>
+								<div class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground">
+									{formatPartyTypeLabel(journal.creditPartyType)}
+								</div>
+								<div class="text-xs font-bold pt-2 {journal.entryMode !== 'direct_reversal' ? 'text-emerald-600' : 'text-rose-600'}">
+									{journal.entryMode !== 'direct_reversal' ? '+' : '-'} <MoneyDisplay amount={journal.amount} />
 								</div>
 							</div>
 						</div>
@@ -245,6 +249,10 @@
 						</h3>
 
 						<div class="space-y-4 text-muted-foreground">
+							<div class="flex items-center justify-between">
+								<span>Entry Type</span>
+								<span class="font-semibold text-foreground">{JOURNAL_ENTRY_MODE_LABELS[journal.entryMode ?? 'transfer'] || journal.entryMode || 'Standard Wallet Transfer (− / +)'}</span>
+							</div>
 							<div class="flex items-center justify-between">
 								<span>Request Status</span>
 								<span class="font-semibold text-foreground capitalize">{journal.status}</span>

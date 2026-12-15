@@ -5,7 +5,9 @@
 	import { hasRole } from '$lib/stores/auth';
 	import { apiFetch } from '$lib/api/api-client';
 	import { ReceiptRealtimeController } from '$lib/realtime/receipt-realtime-controller';
+	import { refreshNavBadges, setPendingReceiptsCounts } from '$lib/stores/nav-badges';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
+	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import { DateDisplay } from '$lib/components';
 	import { Button } from '$lib/components/ui/button';
 	import { exportToCSV as downloadCSV } from '$lib/utils/csv-exporter';
@@ -42,6 +44,28 @@
 	);
 
 	// ─── Sales Portal Receipts State ─────────────────────────────────────────────
+	interface HeadOptionItem {
+		key: string;
+		id: number;
+		name: string;
+		type: 'customer' | 'agent';
+		subtext: string;
+	}
+
+	let headsList = $state<HeadOptionItem[]>([]);
+	let selectedHeadKey = $state<string>('all');
+	const selectedHead = $derived(
+		selectedHeadKey === 'all' ? null : (headsList.find((h) => h.key === selectedHeadKey) ?? null)
+	);
+	const headOptions = $derived([
+		{ id: 'all', name: 'All Heads' },
+		...headsList.map((h) => ({
+			id: h.key,
+			name: h.name,
+			subtext: h.subtext
+		}))
+	]);
+
 	let receiptsData = $state<any>(null);
 	let loadingSales = $state(false);
 	let currentSalesPage = $state(1);
@@ -60,6 +84,141 @@
 	let accountsSearchVal = $state('');
 	let accountsStartDate = $state('');
 	let accountsEndDate = $state('');
+
+	// ─── Pending Counts State ────────────────────────────────────────────────────
+	let pendingSalesCount = $state<number | null>(null);
+	let pendingAccountsCount = $state<number | null>(null);
+
+	function isPendingSalesReceipt(row: any): boolean {
+		const status = (row?.status || '').toLowerCase();
+		return status === 'pending' || row?.syncStatus === 'PendingSync';
+	}
+
+	function matchesSelectedHead(row: any, target: HeadOptionItem | null): boolean {
+		if (!target) return true;
+		const rowType = (row.clientType || '').toLowerCase() === 'agent' ? 'agent' : 'customer';
+		if (target.type === 'agent') {
+			if (row.agentId != null && String(row.agentId) === String(target.id)) return true;
+			if (row.headId != null && String(row.headId) === String(target.id) && rowType === 'agent') return true;
+		} else {
+			if (row.headId != null && String(row.headId) === String(target.id) && rowType !== 'agent') return true;
+		}
+		const rowName = (row.headName || row.agentName || '').trim().toLowerCase();
+		const targetName = target.name.trim().toLowerCase();
+		return Boolean(rowName && rowName === targetName && rowType === target.type);
+	}
+
+	async function loadHeadsDirectory() {
+		try {
+			const collected: HeadOptionItem[] = [];
+			const seenKeys = new Set<string>();
+			let pageNum = 1;
+			const pageSize = 1000;
+			let total = 0;
+
+			while (true) {
+				const res = await apiFetch<any>(`api/sales-entries/heads?page=${pageNum}&pageSize=${pageSize}`);
+				const items = Array.isArray(res?.items) ? res.items : [];
+				if (pageNum === 1) total = Number(res?.totalCount ?? items.length);
+
+				for (const h of items) {
+					const rawType = (h.type || '').toLowerCase() === 'agent' ? 'agent' : 'customer';
+					const key = `${rawType}:${h.id}`;
+					if (seenKeys.has(key)) continue;
+					seenKeys.add(key);
+
+					const name = `${h.firstName || ''} ${h.lastName || ''}`.trim() || h.email || `Head #${h.id}`;
+					const typeLabel = rawType === 'agent' ? 'Agent' : 'Customer';
+					const infoPart = h.salesmanName ? `Salesman: ${h.salesmanName}` : (h.mobileNo || h.email || '');
+					collected.push({
+						key,
+						id: Number(h.id),
+						name,
+						type: rawType,
+						subtext: infoPart ? `${typeLabel} • ${infoPart}` : typeLabel
+					});
+				}
+
+				if (items.length === 0 || collected.length >= total || items.length < pageSize) break;
+				pageNum += 1;
+			}
+
+			headsList = collected;
+
+			const urlHeadId = $page.url.searchParams.get('headId');
+			if (urlHeadId) {
+				const urlType = ($page.url.searchParams.get('clientType') || '').toLowerCase();
+				const matched =
+					(urlType ? collected.find((h) => String(h.id) === String(urlHeadId) && h.type === urlType) : null) ||
+					collected.find((h) => String(h.id) === String(urlHeadId));
+				if (matched) {
+					selectedHeadKey = matched.key;
+				}
+			}
+		} catch (err) {
+			console.error('Failed to load heads directory:', err);
+		}
+	}
+
+	async function fetchPendingCounts() {
+		const targetHead = selectedHead;
+		const hasSalesFilter = Boolean(salesSearchVal.trim() || salesStartDate || salesEndDate || targetHead);
+		const hasAccountsFilter = Boolean(accountsSearchVal.trim() || accountsStartDate || accountsEndDate);
+
+		try {
+			if (!hasSalesFilter && !hasAccountsFilter) {
+				try {
+					const summary = await apiFetch<{
+						salesPortalPendingCount?: number;
+						accountsPortalPendingCount?: number;
+					}>('api/sales-entries/receipts/pending-summary');
+					if (
+						summary &&
+						typeof summary.salesPortalPendingCount === 'number' &&
+						typeof summary.accountsPortalPendingCount === 'number'
+					) {
+						pendingSalesCount = summary.salesPortalPendingCount;
+						pendingAccountsCount = summary.accountsPortalPendingCount;
+						setPendingReceiptsCounts(summary.salesPortalPendingCount, summary.accountsPortalPendingCount);
+						return;
+					}
+				} catch {
+					// Fall back when dedicated summary endpoint is unavailable
+				}
+			}
+
+			const salesParams: any = { page: 1, pageSize: 1000 };
+			if (salesSearchVal.trim()) salesParams.search = salesSearchVal.trim();
+			else if (targetHead) salesParams.search = targetHead.name;
+			if (targetHead) salesParams.headId = targetHead.id;
+			if (salesStartDate) salesParams.startDate = salesStartDate;
+			if (salesEndDate) salesParams.endDate = salesEndDate;
+
+			const accountsParams: any = { page: 1, pageSize: 1, status: 'pending' };
+			if (accountsSearchVal.trim()) accountsParams.search = accountsSearchVal.trim();
+			if (accountsStartDate) accountsParams.startDate = accountsStartDate;
+			if (accountsEndDate) accountsParams.endDate = accountsEndDate;
+
+			const [salesAllRes, accountsPendingRes] = await Promise.all([
+				apiFetch<any>('api/sales-entries/receipts', { params: salesParams }).catch(() => null),
+				apiFetch<any>('api/sales-entries/accounts-receipts', { params: accountsParams }).catch(() => null)
+			]);
+
+			const nextSalesPending = Array.isArray(salesAllRes?.items)
+				? salesAllRes.items.filter((row: any) => isPendingSalesReceipt(row) && matchesSelectedHead(row, targetHead)).length
+				: 0;
+			const nextAccountsPending = Number(accountsPendingRes?.totalCount) || 0;
+
+			pendingSalesCount = nextSalesPending;
+			pendingAccountsCount = nextAccountsPending;
+
+			if (!hasSalesFilter && !hasAccountsFilter) {
+				setPendingReceiptsCounts(nextSalesPending, nextAccountsPending);
+			}
+		} catch (err) {
+			console.error('Failed to load pending receipt counts:', err);
+		}
+	}
 
 	// Modal / Inspection state for Accounts Receipt
 	let selectedAccountsReceipt = $state<any | null>(null);
@@ -116,21 +275,49 @@
 		fetchSalesReceipts();
 	}
 
+	function handleSalesHeadChange(val: string | number) {
+		selectedHeadKey = String(val);
+		currentSalesPage = 1;
+		fetchSalesReceipts();
+	}
+
 	async function fetchSalesReceipts() {
 		loadingSales = true;
 		try {
+			const targetHead = selectedHead;
 			const params: any = {
-				page: currentSalesPage,
-				pageSize: salesPageSize
+				page: targetHead ? 1 : currentSalesPage,
+				pageSize: targetHead ? 1000 : salesPageSize
 			};
 			if (salesSearchVal.trim()) {
 				params.search = salesSearchVal.trim();
+			} else if (targetHead) {
+				params.search = targetHead.name;
 			}
+			if (targetHead) params.headId = targetHead.id;
 			if (salesStartDate) params.startDate = salesStartDate;
 			if (salesEndDate) params.endDate = salesEndDate;
 
 			const res = await apiFetch<any>('api/sales-entries/receipts', { params });
-			receiptsData = res;
+			if (targetHead && res) {
+				const allItems = Array.isArray(res.items) ? res.items : [];
+				const filtered = allItems.filter((r: any) => matchesSelectedHead(r, targetHead));
+				const totalCount = filtered.length;
+				const totalPages = Math.max(1, Math.ceil(totalCount / salesPageSize));
+				const safePage = Math.min(currentSalesPage, totalPages);
+				const start = (safePage - 1) * salesPageSize;
+				receiptsData = {
+					...res,
+					page: safePage,
+					pageSize: salesPageSize,
+					totalCount,
+					totalPages,
+					items: filtered.slice(start, start + salesPageSize)
+				};
+			} else {
+				receiptsData = res;
+			}
+			fetchPendingCounts();
 		} catch (err) {
 			console.error('Failed to load Sales Portal receipts:', err);
 		} finally {
@@ -176,6 +363,7 @@
 
 			const res = await apiFetch<any>('api/sales-entries/accounts-receipts', { params });
 			accountsReceiptsData = res;
+			fetchPendingCounts();
 		} catch (err) {
 			console.error('Failed to load Accounts Portal receipts:', err);
 		} finally {
@@ -198,20 +386,25 @@
 		}
 	}
 
-	onMount(() => {
+	onMount(async () => {
 		const tabParam = $page.url.searchParams.get('tab');
 		if (tabParam === 'accounts_portal' || tabParam === 'sales_portal') {
 			activeTab = tabParam;
 		}
 
+		await loadHeadsDirectory();
 		fetchSalesReceipts();
 		fetchAccountsReceipts();
+		fetchPendingCounts();
+		refreshNavBadges();
 
 		realtimeController = new ReceiptRealtimeController({
 			isGlobalList: true,
 			onReceiptChanged: () => {
 				fetchSalesReceipts();
 				fetchAccountsReceipts();
+				fetchPendingCounts();
+				refreshNavBadges(true);
 			}
 		});
 		realtimeController.mount();
@@ -226,13 +419,17 @@
 		exportingCSV = true;
 		try {
 			if (activeTab === 'sales_portal') {
+				const targetHead = selectedHead;
 				const params: any = { page: 1, pageSize: 10000 };
 				if (salesSearchVal.trim()) params.search = salesSearchVal.trim();
+				else if (targetHead) params.search = targetHead.name;
+				if (targetHead) params.headId = targetHead.id;
 				if (salesStartDate) params.startDate = salesStartDate;
 				if (salesEndDate) params.endDate = salesEndDate;
 
 				const res = await apiFetch<any>('api/sales-entries/receipts', { params }).catch(() => null);
-				const items = res?.items || receiptsData?.items || [];
+				const rawItems = res?.items || receiptsData?.items || [];
+				const items = targetHead ? rawItems.filter((r: any) => matchesSelectedHead(r, targetHead)) : rawItems;
 				if (items.length === 0) {
 					toast.info('No client receipt records available to export.');
 					return;
@@ -312,7 +509,12 @@
 
 	function handlePrint() {
 		if (activeTab === 'sales_portal') {
-			previewDocument('list', 'receipt', { searchTerm: salesSearchVal, startDate: salesStartDate, endDate: salesEndDate });
+			previewDocument('list', 'receipt', {
+				searchTerm: salesSearchVal.trim() || selectedHead?.name || '',
+				headId: selectedHead?.id,
+				startDate: salesStartDate,
+				endDate: salesEndDate
+			});
 			toast.info('Generating print document for client receipts...');
 		} else {
 			previewDocument('list', 'accounts-receipt', { search: accountsSearchVal, startDate: accountsStartDate, endDate: accountsEndDate });
@@ -327,10 +529,10 @@
 
 <div class="space-y-6 print:space-y-0 print:p-0">
 	<!-- Page Header -->
-	<div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 print:hidden">
-		<div class="flex flex-col gap-1 min-w-0 max-w-md 2xl:max-w-xl">
+	<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 print:hidden">
+		<div class="flex flex-col gap-0.5 min-w-0">
 			<h1 class="text-xl font-bold text-foreground font-sans flex items-center gap-2">
-				<Receipt class="h-6 w-6 text-primary shrink-0" />
+				<Receipt class="h-5 w-5 text-primary shrink-0" />
 				<span>Payment Receipts Workspace</span>
 			</h1>
 			<p class="text-xs text-muted-foreground">
@@ -338,11 +540,11 @@
 			</p>
 		</div>
 
-		<!-- Action Buttons -->
-		<div class="flex items-center gap-1.5 sm:gap-2 flex-wrap xl:flex-nowrap shrink-0 xl:justify-end">
+		<!-- Primary Creation Actions -->
+		<div class="flex flex-wrap items-center gap-2 shrink-0 md:justify-end">
 			<Button
 				variant="default"
-				class="h-8.5 px-3 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs whitespace-nowrap shrink-0"
+				class="h-9 px-3.5 rounded-xl border border-primary cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs whitespace-nowrap shrink-0"
 				onclick={() => goto('/sales/receipts/new')}
 				title="Record money received into Cash Drawer or Bank Account (General Receipt)"
 			>
@@ -351,16 +553,84 @@
 			</Button>
 			<Button
 				variant="outline"
-				class="h-8.5 px-3 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 shadow-xs whitespace-nowrap shrink-0"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 shadow-xs whitespace-nowrap shrink-0"
 				onclick={() => goto('/sales/receipts/new-client')}
 				title="Record payment against Customer or Agent under a Salesman, immediately crediting their wallet"
 			>
 				<Wallet class="h-3.5 w-3.5 text-primary" />
-				<span>Deposit Client Receipt</span>
+				<span>Create Customer Receipt</span>
 			</Button>
+		</div>
+	</div>
+
+	<!-- TOP TABS NAVIGATION & UTILITY ACTIONS -->
+	<!-- ════════════════════════════════════════════════════════════════════════════ -->
+	<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-border/80 pb-3 pt-1 print:hidden">
+		<div class="flex flex-wrap items-center gap-3.5">
+			<div class="relative inline-flex">
+				<button
+					type="button"
+					onclick={() => switchTab('sales_portal')}
+					class={[
+						'h-9 inline-flex items-center gap-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer border whitespace-nowrap',
+						activeTab === 'sales_portal'
+							? 'bg-primary text-primary-foreground border-primary shadow-xs'
+							: 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/30'
+					].join(' ')}
+				>
+					<Receipt class="h-3.5 w-3.5" />
+					<span>Sales Portal Receipts</span>
+				</button>
+				{#if pendingSalesCount !== null}
+					<span
+						title="{pendingSalesCount} pending receipt{pendingSalesCount === 1 ? '' : 's'}"
+						class={[
+							'pointer-events-none absolute -top-2 -right-2 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shadow-xs ring-2 ring-background',
+							pendingSalesCount > 0
+								? 'bg-amber-500 text-white'
+								: 'bg-muted text-muted-foreground border border-border'
+						].join(' ')}
+					>
+						{pendingSalesCount}
+					</span>
+				{/if}
+			</div>
+
+			<div class="relative inline-flex">
+				<button
+					type="button"
+					onclick={() => switchTab('accounts_portal')}
+					class={[
+						'h-9 inline-flex items-center gap-2 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer border whitespace-nowrap',
+						activeTab === 'accounts_portal'
+							? 'bg-primary text-primary-foreground border-primary shadow-xs'
+							: 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/30'
+					].join(' ')}
+				>
+					<Building2 class="h-3.5 w-3.5" />
+					<span>Accounts Portal Receipts</span>
+				</button>
+				{#if pendingAccountsCount !== null}
+					<span
+						title="{pendingAccountsCount} pending receipt{pendingAccountsCount === 1 ? '' : 's'}"
+						class={[
+							'pointer-events-none absolute -top-2 -right-2 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shadow-xs ring-2 ring-background',
+							pendingAccountsCount > 0
+								? 'bg-amber-500 text-white'
+								: 'bg-muted text-muted-foreground border border-border'
+						].join(' ')}
+					>
+						{pendingAccountsCount}
+					</span>
+				{/if}
+			</div>
+		</div>
+
+		<!-- Utility Actions -->
+		<div class="flex flex-wrap items-center gap-2 shrink-0 md:justify-end">
 			<Button
 				variant="outline"
-				class="h-8.5 px-3 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold hover:bg-muted whitespace-nowrap shrink-0"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:bg-muted shadow-xs whitespace-nowrap shrink-0"
 				onclick={exportToCSV}
 				disabled={exportingCSV}
 			>
@@ -369,7 +639,7 @@
 			</Button>
 			<Button
 				variant="outline"
-				class="h-8.5 px-3 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold hover:bg-muted whitespace-nowrap shrink-0"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:bg-muted shadow-xs whitespace-nowrap shrink-0"
 				onclick={handlePrint}
 			>
 				<Printer class="h-3.5 w-3.5" />
@@ -377,10 +647,12 @@
 			</Button>
 			<Button
 				variant="outline"
-				class="h-8.5 px-3 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold hover:bg-muted whitespace-nowrap shrink-0"
+				class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:bg-muted shadow-xs whitespace-nowrap shrink-0"
 				onclick={() => {
 					if (activeTab === 'sales_portal') fetchSalesReceipts();
 					else fetchAccountsReceipts();
+					fetchPendingCounts();
+					refreshNavBadges(true);
 				}}
 			>
 				<RefreshCw class={['h-3.5 w-3.5', (loadingSales || loadingAccounts) ? 'animate-spin' : ''].join(' ')} />
@@ -389,60 +661,12 @@
 		</div>
 	</div>
 
-	<!-- TOP TABS NAVIGATION: Sales Portal (Client) vs Accounts Portal (General)     -->
-	<!-- ════════════════════════════════════════════════════════════════════════════ -->
-	<div class="flex items-center gap-2 border-b border-border/80 pb-3 print:hidden">
-		<button
-			type="button"
-			onclick={() => switchTab('sales_portal')}
-			class={[
-				'flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border',
-				activeTab === 'sales_portal'
-					? 'bg-primary text-primary-foreground border-primary shadow-xs'
-					: 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/30'
-			].join(' ')}
-		>
-			<Receipt class="h-4 w-4" />
-			<span>Sales Portal Receipts</span>
-			{#if receiptsData && receiptsData.totalCount !== undefined}
-				<span class={[
-					'ml-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold',
-					activeTab === 'sales_portal' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-				].join(' ')}>
-					{receiptsData.totalCount}
-				</span>
-			{/if}
-		</button>
-
-		<button
-			type="button"
-			onclick={() => switchTab('accounts_portal')}
-			class={[
-				'flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border',
-				activeTab === 'accounts_portal'
-					? 'bg-primary text-primary-foreground border-primary shadow-xs'
-					: 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/30'
-			].join(' ')}
-		>
-			<Building2 class="h-4 w-4" />
-			<span>Accounts Portal Receipts</span>
-			{#if accountsReceiptsData && accountsReceiptsData.totalCount !== undefined}
-				<span class={[
-					'ml-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold',
-					activeTab === 'accounts_portal' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-				].join(' ')}>
-					{accountsReceiptsData.totalCount}
-				</span>
-			{/if}
-		</button>
-	</div>
-
 	<!-- ════════════════════════════════════════════════════════════════════════════ -->
 	<!-- TAB 1: SALES PORTAL RECEIPTS (ALL CLIENT WALLET RECEIPTS)                   -->
 	<!-- ════════════════════════════════════════════════════════════════════════════ -->
 	{#if activeTab === 'sales_portal'}
 		<!-- Filters Panel for Sales Portal -->
-		<div class="bg-card border border-border rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-3 print:hidden">
+		<div class="bg-card border border-border rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center gap-3 print:hidden">
 			<div class="relative flex-1 w-full">
 				<Search class="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground/60" />
 				<input
@@ -451,7 +675,7 @@
 					bind:value={salesSearchInput}
 					oninput={(e) => handleSalesSearch((e.target as HTMLInputElement).value)}
 					onkeydown={(e) => { if (e.key === 'Enter') triggerSalesSearchImmediate(); }}
-					class="w-full text-xs pl-10 pr-10 py-2 border border-border rounded-xl bg-background text-foreground placeholder-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
+					class="w-full h-9.5 text-xs pl-10 pr-10 border border-border rounded-xl bg-background text-foreground placeholder-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
 				/>
 				{#if salesSearchInput}
 					<button
@@ -464,26 +688,35 @@
 					</button>
 				{/if}
 			</div>
-			<div class="flex items-center gap-2 text-xs w-full sm:w-auto">
+			<div class="w-full lg:w-64 shrink-0">
+				<SearchableSelect
+					options={headOptions}
+					value={selectedHeadKey}
+					onchange={handleSalesHeadChange}
+					placeholder="Filter by head..."
+					searchPlaceholder="Search customer or agent head..."
+				/>
+			</div>
+			<div class="flex items-center gap-2 text-xs w-full lg:w-auto shrink-0">
 				<input
 					type="date"
 					bind:value={salesStartDate}
 					onchange={() => { currentSalesPage = 1; fetchSalesReceipts(); }}
-					class="p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary text-xs"
+					class="h-9.5 px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary text-xs"
 				/>
 				<span class="text-muted-foreground font-semibold">to</span>
 				<input
 					type="date"
 					bind:value={salesEndDate}
 					onchange={() => { currentSalesPage = 1; fetchSalesReceipts(); }}
-					class="p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary text-xs"
+					class="h-9.5 px-2.5 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary text-xs"
 				/>
-				{#if salesStartDate || salesEndDate || salesSearchInput}
+				{#if salesStartDate || salesEndDate || salesSearchInput || selectedHeadKey !== 'all'}
 					<Button
 						variant="ghost"
 						size="xs"
-						class="text-xs font-semibold text-muted-foreground hover:text-foreground"
-						onclick={() => { salesStartDate = ''; salesEndDate = ''; salesSearchInput = ''; salesSearchVal = ''; currentSalesPage = 1; fetchSalesReceipts(); }}
+						class="h-9.5 px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+						onclick={() => { salesStartDate = ''; salesEndDate = ''; salesSearchInput = ''; salesSearchVal = ''; selectedHeadKey = 'all'; currentSalesPage = 1; fetchSalesReceipts(); }}
 					>
 						Clear
 					</Button>
