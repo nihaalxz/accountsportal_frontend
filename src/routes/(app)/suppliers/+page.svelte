@@ -151,7 +151,7 @@
 	async function loadHeadsAndAgents() {
 		try {
 			const [headsRes, agentsRes] = await Promise.all([
-				apiFetch<any>('api/sales-entries/heads?pageSize=500').catch(() => null),
+				apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null),
 				apiFetch<any>('api/agent').catch(() => null)
 			]);
 			if (headsRes && headsRes.items) headsList = headsRes.items;

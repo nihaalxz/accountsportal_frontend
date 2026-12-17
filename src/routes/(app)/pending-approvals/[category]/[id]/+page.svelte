@@ -303,7 +303,7 @@
 				getBanks().catch(() => []),
 				getSuppliers().catch(() => []),
 				rawCategory === 'sales-return' ? apiFetch<any>('api/agent').catch(() => null) : Promise.resolve(null),
-				rawCategory === 'sales-return' ? apiFetch<any>('api/sales-entries/heads?pageSize=500').catch(() => null) : Promise.resolve(null)
+				rawCategory === 'sales-return' ? apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null) : Promise.resolve(null)
 			]);
 
 			staffUsers = staffRes || [];
@@ -328,6 +328,13 @@
 				record = await getPurchaseReturnById(itemId);
 			} else if (rawCategory === 'sales-return') {
 				record = await getSalesReturnById(itemId);
+				if (record && !record.recipientName && (record.recipientType || '').toLowerCase() === 'head' && record.recipientId) {
+					const existsInList = headsList.some((h) => Number(h.id) === Number(record.recipientId));
+					if (!existsInList) {
+						const hd = await apiFetch<any>(`api/sales-entries/heads/${record.recipientId}`).catch(() => null);
+						if (hd) headsList = [...headsList, hd];
+					}
+				}
 			}
 		} catch (err: any) {
 			errorMsg = err?.message || 'Unable to load approval record details.';

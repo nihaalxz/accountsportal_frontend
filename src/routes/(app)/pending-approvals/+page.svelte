@@ -466,7 +466,7 @@
 				getSalaryPayments().catch(() => [] as SalaryPayment[]),
 				apiFetch<any[]>('api/supplier').catch(() => []),
 				fetchAccountsStaff().catch(() => []),
-				apiFetch<any>('api/sales-entries/heads?pageSize=500').catch(() => null),
+				apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null),
 				apiFetch<any>('api/agent').catch(() => null),
 				getExpenseHeaders().catch(() => []),
 				getAccounts().catch(() => []),
