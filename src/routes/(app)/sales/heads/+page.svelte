@@ -750,9 +750,9 @@
 
 	<!-- Filter Controls Card (Matching reports/salesmen & profit-loss) -->
 	<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-3">
-		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+		<div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
 			<!-- Segmented Type Selector -->
-			<div class="flex items-center gap-1.5 text-xs overflow-x-auto flex-nowrap pb-0.5 scrollbar-thin">
+			<div class="flex items-center gap-1.5 text-xs shrink-0 flex-nowrap">
 				<button
 					type="button"
 					onclick={() => handleTypeChange('all')}
@@ -783,21 +783,21 @@
 			</div>
 
 			<!-- Salesman Filter, Balance Filter & Export Controls -->
-			<div class="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+			<div class="flex flex-col sm:flex-row sm:flex-nowrap items-stretch sm:items-center gap-2 min-w-0">
 				<select
 					aria-label="Filter by wallet balance"
 					value={balanceFilter}
 					onchange={(e) => handleBalanceFilterChange(e.currentTarget.value as BalanceFilter)}
-					class="h-9.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+					class="h-9 w-full sm:w-44 shrink-0 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
 				>
 					<option value="all">All Balances</option>
-					<option value="positive">Positive Balance (+)</option>
-					<option value="negative">Negative Balance (-)</option>
-					<option value="nonzero">Positive &amp; Negative (Excl. Zero)</option>
-					<option value="zero">Zero Balance (0.000)</option>
+					<option value="positive">Positive (+)</option>
+					<option value="negative">Negative (-)</option>
+					<option value="nonzero">Non-Zero (+ / -)</option>
+					<option value="zero">Zero (0.000)</option>
 				</select>
 
-				<div class="w-full sm:w-56">
+				<div class="w-full sm:w-48 shrink-0">
 					<SearchableSelect
 						options={salesmanOptions}
 						value={selectedSalesmanId}
@@ -807,25 +807,27 @@
 					/>
 				</div>
 
-				<Button
-					variant="outline"
-					class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold shrink-0"
-					onclick={handleExportCSV}
-					disabled={heads.length === 0}
-				>
-					<FileSpreadsheet class="h-3.5 w-3.5" />
-					<span>Export CSV</span>
-				</Button>
+				<div class="flex items-center gap-2 shrink-0">
+					<Button
+						variant="outline"
+						class="h-9 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold shrink-0 whitespace-nowrap"
+						onclick={handleExportCSV}
+						disabled={heads.length === 0}
+					>
+						<FileSpreadsheet class="h-3.5 w-3.5" />
+						<span>Export CSV</span>
+					</Button>
 
-				<Button
-					variant="default"
-					class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold shrink-0"
-					onclick={handleExportPDF}
-					disabled={loading}
-				>
-					<FileDown class="h-3.5 w-3.5" />
-					<span>Export PDF</span>
-				</Button>
+					<Button
+						variant="default"
+						class="h-9 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold shrink-0 whitespace-nowrap"
+						onclick={handleExportPDF}
+						disabled={loading}
+					>
+						<FileDown class="h-3.5 w-3.5" />
+						<span>Export PDF</span>
+					</Button>
+				</div>
 			</div>
 		</div>
 
