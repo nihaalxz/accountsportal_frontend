@@ -115,13 +115,13 @@
 		{ key: 'createdAt', label: 'Created Date' }
 	];
 
-	type BalanceFilter = 'all' | 'positive' | 'negative' | 'zero';
+	type BalanceFilter = 'all' | 'positive' | 'negative' | 'nonzero' | 'zero';
 	let search = $state('');
 	let selectedSalesmanId = $state<string>('all');
 	let selectedType = $state<'all' | 'customer' | 'agent'>('all');
 	let balanceFilter = $state<BalanceFilter>('all');
 	let currentPage = $state(1);
-	let pageSize = $state(25);
+	let pageSize = $state(50);
 	let totalCount = $state(0);
 	let totalPages = $state(1);
 	let sortBy = $state<HeadSortField>('createdAt');
@@ -131,7 +131,7 @@
 		if (typeof window === 'undefined') return;
 		const params = new URLSearchParams();
 		if (currentPage > 1) params.set('page', String(currentPage));
-		if (pageSize !== 25) params.set('pageSize', String(pageSize));
+		if (pageSize !== 50) params.set('pageSize', String(pageSize));
 		if (sortBy !== 'createdAt' || sortOrder !== 'desc') {
 			params.set('sortBy', sortBy);
 			params.set('sortOrder', sortOrder);
@@ -558,7 +558,7 @@
 			selectedType = qType.toLowerCase() as 'all' | 'customer' | 'agent';
 		}
 		const qBalance = sp.get('balanceFilter');
-		if (qBalance && ['all', 'positive', 'negative', 'zero'].includes(qBalance.toLowerCase())) {
+		if (qBalance && ['all', 'positive', 'negative', 'nonzero', 'zero'].includes(qBalance.toLowerCase())) {
 			balanceFilter = qBalance.toLowerCase() as BalanceFilter;
 		}
 		const qSearch = sp.get('search');
@@ -570,7 +570,7 @@
 			currentPage = Math.floor(qPage);
 		}
 		const qPageSize = Number(sp.get('pageSize'));
-		if (!isNaN(qPageSize) && [10, 25, 50, 100].includes(qPageSize)) {
+		if (!isNaN(qPageSize) && [50, 100].includes(qPageSize)) {
 			pageSize = qPageSize;
 		}
 		const qSortBy = sp.get('sortBy');
@@ -793,6 +793,7 @@
 					<option value="all">All Balances</option>
 					<option value="positive">Positive Balance (+)</option>
 					<option value="negative">Negative Balance (-)</option>
+					<option value="nonzero">Positive &amp; Negative (Excl. Zero)</option>
 					<option value="zero">Zero Balance (0.000)</option>
 				</select>
 
@@ -928,8 +929,8 @@
 				{/if}
 
 				{#if balanceFilter !== 'all'}
-					<span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-medium ${balanceFilter === 'positive' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : balanceFilter === 'negative' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30' : 'bg-muted border-border text-foreground'}`}>
-						Balance: {balanceFilter === 'positive' ? 'Positive (+)' : balanceFilter === 'negative' ? 'Negative (-)' : 'Zero (0.000)'}
+					<span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-medium ${balanceFilter === 'positive' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : balanceFilter === 'negative' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30' : balanceFilter === 'nonzero' ? 'bg-primary/10 text-primary border-primary/30' : 'bg-muted border-border text-foreground'}`}>
+						Balance: {balanceFilter === 'positive' ? 'Positive (+)' : balanceFilter === 'negative' ? 'Negative (-)' : balanceFilter === 'nonzero' ? 'Positive & Negative (Excl. Zero)' : 'Zero (0.000)'}
 						<button
 							type="button"
 							class="hover:text-destructive transition-colors ml-0.5 cursor-pointer"
@@ -1226,8 +1227,6 @@
 						onchange={handleFilterChange}
 						class="h-8 px-2.5 text-xs bg-background border border-border rounded-xl text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
 					>
-						<option value={10}>10</option>
-						<option value={25}>25</option>
 						<option value={50}>50</option>
 						<option value={100}>100</option>
 					</select>
