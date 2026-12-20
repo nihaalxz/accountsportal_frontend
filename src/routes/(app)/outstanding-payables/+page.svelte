@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { IS_DEV } from '$lib/config';
+	import OutstandingPayablesComingSoon from '$features/outstanding-payables/OutstandingPayablesComingSoon.svelte';
 	import {
 		getOutstandingPayablesOverview,
 		upsertOutstandingPayable,
@@ -127,6 +129,10 @@
 	}
 
 	onMount(() => {
+		if (!IS_DEV) {
+			loading = false;
+			return;
+		}
 		loadData();
 		return () => abortController?.abort();
 	});
@@ -380,6 +386,9 @@
 	<title>Outstanding Payables — Accounts Portal</title>
 </svelte:head>
 
+{#if !IS_DEV}
+	<OutstandingPayablesComingSoon />
+{:else}
 <div class="space-y-6">
 	<!-- Header -->
 	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -876,4 +885,5 @@
 			</form>
 		</div>
 	</div>
+{/if}
 {/if}

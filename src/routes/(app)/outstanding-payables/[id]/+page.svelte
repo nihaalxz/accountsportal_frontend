@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
+	import { IS_DEV } from '$lib/config';
+	import OutstandingPayablesComingSoon from '$features/outstanding-payables/OutstandingPayablesComingSoon.svelte';
 	import {
 		getOutstandingPayableDetail,
 		adjustOutstandingPayableDue
@@ -51,6 +53,10 @@
 	}
 
 	onMount(() => {
+		if (!IS_DEV) {
+			loading = false;
+			return;
+		}
 		loadDetail();
 		return () => abortController?.abort();
 	});
@@ -93,6 +99,9 @@
 	<title>{detail ? `${detail.payable.partyName} — Outstanding Payable` : 'Outstanding Payable'}</title>
 </svelte:head>
 
+{#if !IS_DEV}
+	<OutstandingPayablesComingSoon />
+{:else}
 <div class="space-y-6">
 	<div>
 		<button
@@ -317,4 +326,5 @@
 			</form>
 		</div>
 	</div>
+{/if}
 {/if}
