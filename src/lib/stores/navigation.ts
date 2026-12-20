@@ -134,6 +134,11 @@ export const navigationItems: NavigationItem[] = [
 		icon: Wallet
 	},
 	{
+		label: 'Outstanding Payables',
+		route: '/outstanding-payables',
+		icon: CreditCard
+	},
+	{
 		label: 'Pending Approvals',
 		route: '/pending-approvals',
 		icon: CheckSquare,

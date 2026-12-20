@@ -8,17 +8,20 @@ export interface VisaCountryResponse {
 	packagesCount: number;
 	createdAt: string;
 	updatedAt: string | null;
+	handledByOperations: boolean;
 }
 
 export interface CreateVisaCountryRequest {
 	name: string;
 	code?: string | null;
+	handledByOperations?: boolean;
 }
 
 export interface UpdateVisaCountryRequest {
 	name: string;
 	code?: string | null;
 	isActive: boolean;
+	handledByOperations?: boolean;
 }
 
 export interface VisaPackageResponse {

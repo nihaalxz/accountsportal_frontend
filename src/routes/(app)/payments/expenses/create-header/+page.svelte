@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import { apiFetch } from '$lib/api/api-client';
 	import { hasRole } from '$lib/stores/auth';
 	import { createExpenseHeader, getExpenseHeaders } from '$features/expenses/api';
@@ -35,6 +36,16 @@
 	let category = $state('Expenses');
 	let description = $state('');
 	let isSubmitting = $state(false);
+
+	// Optional initial Liability payable schedule setup
+	let configurePayableSchedule = $state(false);
+	let payableType = $state('Other');
+	let totalDueAmount = $state('');
+	let openingPaidAmount = $state('');
+	let installmentAmount = $state('');
+	let nextDueDate = $state('');
+	let frequency = $state('Monthly');
+	let scheduleNotes = $state('');
 	let isLoadingHeaders = $state(true);
 	let approvingId = $state<number | null>(null);
 
@@ -144,17 +155,57 @@
 			return;
 		}
 
+		let payableSetup = null;
+		if (category === 'Liability' && configurePayableSchedule) {
+			const parsedDue = parseFloat(totalDueAmount || '0');
+			const parsedOpening = parseFloat(openingPaidAmount || '0');
+			const parsedInstallment = installmentAmount ? parseFloat(installmentAmount) : null;
+
+			if (isNaN(parsedDue) || parsedDue < 0) {
+				addToast('Total Due Amount must be 0 or greater.', 'error');
+				return;
+			}
+			if (isNaN(parsedOpening) || parsedOpening < 0) {
+				addToast('Opening Paid Amount must be 0 or greater.', 'error');
+				return;
+			}
+			if (parsedDue > 0 && parsedOpening > parsedDue) {
+				addToast('Opening Paid Amount cannot exceed Total Due Amount.', 'error');
+				return;
+			}
+			if (parsedInstallment !== null && (isNaN(parsedInstallment) || parsedInstallment < 0)) {
+				addToast('Installment Amount must be 0 or greater.', 'error');
+				return;
+			}
+
+			payableSetup = {
+				payableType,
+				totalDueAmount: parsedDue,
+				openingPaidAmount: parsedOpening,
+				installmentAmount: parsedInstallment && parsedInstallment > 0 ? parsedInstallment : null,
+				nextDueDate: nextDueDate || null,
+				frequency,
+				notes: scheduleNotes.trim() || null
+			};
+		}
+
 		isSubmitting = true;
 		try {
 			await createExpenseHeader({
 				name: name.trim(),
 				category,
-				description: description.trim() ? description.trim() : null
+				description: description.trim() ? description.trim() : null,
+				payableSetup
 			});
 
 			addToast(`Payment Category '${name.trim()}' submitted / created successfully.`, 'success');
 			name = '';
 			description = '';
+			totalDueAmount = '';
+			openingPaidAmount = '';
+			installmentAmount = '';
+			nextDueDate = '';
+			scheduleNotes = '';
 			await loadHeaders();
 		} catch (err: any) {
 			addToast(err.message || 'Failed to create expense category.', 'error');
@@ -164,6 +215,13 @@
 	}
 
 	onMount(() => {
+		const bucketParam = $page.url.searchParams.get('bucket');
+		if (bucketParam && ['Expenses', 'Asset', 'Liability', 'Income', 'Capital'].includes(bucketParam)) {
+			category = bucketParam;
+			if (bucketParam === 'Liability') {
+				configurePayableSchedule = true;
+			}
+		}
 		loadHeaders();
 	});
 </script>
@@ -273,6 +331,120 @@
 					bind:value={description}
 				></textarea>
 			</div>
+
+			{#if category === 'Liability'}
+				<div class="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-3">
+					<label class="flex items-center justify-between gap-2 cursor-pointer">
+						<div>
+							<span class="font-bold text-foreground block">Configure Outstanding Payable Now</span>
+							<span class="text-[11px] text-muted-foreground">
+								Optional: set initial due amount, opening paid balance, and EMI/loan schedule.
+							</span>
+						</div>
+						<input
+							type="checkbox"
+							bind:checked={configurePayableSchedule}
+							class="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+						/>
+					</label>
+
+					{#if configurePayableSchedule}
+						<div class="space-y-2.5 pt-2 border-t border-amber-500/20">
+							<div class="grid grid-cols-2 gap-2">
+								<div class="space-y-1">
+									<label for="payableType" class="text-[11px] font-semibold text-muted-foreground">Payable Type</label>
+									<select
+										id="payableType"
+										bind:value={payableType}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									>
+										<option value="Tamkeen">Tamkeen</option>
+										<option value="EMI">EMI</option>
+										<option value="Loan">Loan</option>
+										<option value="Credit Facility">Credit Facility</option>
+										<option value="Other">Other</option>
+									</select>
+								</div>
+								<div class="space-y-1">
+									<label for="payableFreq" class="text-[11px] font-semibold text-muted-foreground">Frequency</label>
+									<select
+										id="payableFreq"
+										bind:value={frequency}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									>
+										<option value="Monthly">Monthly</option>
+										<option value="Quarterly">Quarterly</option>
+										<option value="OneTime">One-Time</option>
+										<option value="Custom">Custom</option>
+									</select>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-2 gap-2">
+								<div class="space-y-1">
+									<label for="totalDueAmount" class="text-[11px] font-semibold text-muted-foreground">Total Due (BHD)</label>
+									<input
+										id="totalDueAmount"
+										type="number"
+										step="0.001"
+										min="0"
+										placeholder="0.000"
+										bind:value={totalDueAmount}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									/>
+								</div>
+								<div class="space-y-1">
+									<label for="openingPaidAmount" class="text-[11px] font-semibold text-muted-foreground">Opening Paid (BHD)</label>
+									<input
+										id="openingPaidAmount"
+										type="number"
+										step="0.001"
+										min="0"
+										placeholder="0.000"
+										bind:value={openingPaidAmount}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									/>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-2 gap-2">
+								<div class="space-y-1">
+									<label for="installmentAmount" class="text-[11px] font-semibold text-muted-foreground">Installment (Optional)</label>
+									<input
+										id="installmentAmount"
+										type="number"
+										step="0.001"
+										min="0"
+										placeholder="0.000"
+										bind:value={installmentAmount}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									/>
+								</div>
+								<div class="space-y-1">
+									<label for="nextDueDate" class="text-[11px] font-semibold text-muted-foreground">Next Due Date</label>
+									<input
+										id="nextDueDate"
+										type="date"
+										bind:value={nextDueDate}
+										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									/>
+								</div>
+							</div>
+
+							<div class="space-y-1">
+								<label for="scheduleNotes" class="text-[11px] font-semibold text-muted-foreground">Payable Notes</label>
+								<input
+									id="scheduleNotes"
+									type="text"
+									placeholder="Contract number, tenure, remarks..."
+									bind:value={scheduleNotes}
+									class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+								/>
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- Action Buttons -->
 			<div class="flex items-center justify-end gap-2 pt-3 border-t border-border">

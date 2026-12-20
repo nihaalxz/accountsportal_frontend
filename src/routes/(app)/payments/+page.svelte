@@ -835,6 +835,23 @@
 		</div>
 
 		<!-- Main Operational Expenses List -->
+		{#if categoryFilter === 'Liability'}
+			<div class="bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+				<div class="space-y-0.5 text-xs">
+					<div class="font-bold text-foreground">Tracking Liability Balances &amp; Installments?</div>
+					<div class="text-muted-foreground">
+						Open the dedicated <strong class="text-foreground">Outstanding Payables</strong> workspace to set total due amounts, manage EMIs/loans, and view remaining balance left to pay for each Liability party.
+					</div>
+				</div>
+				<a
+					href="/outstanding-payables"
+					class="inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+				>
+					Open Outstanding Payables →
+				</a>
+			</div>
+		{/if}
+
 		{#if errorMsg}
 			<ErrorState message={errorMsg} {correlationId} retryAction={loadData} />
 		{:else}

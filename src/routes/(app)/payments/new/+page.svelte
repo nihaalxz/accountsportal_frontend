@@ -8,6 +8,8 @@
 		createExpense,
 		getExpenseHeaders
 	} from '$features/expenses/api';
+	import { getOutstandingPayableDetail } from '$features/outstanding-payables/api';
+	import type { OutstandingPayableItem } from '$features/outstanding-payables/types';
 	import { createSupplierPayment } from '$features/suppliers/api';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
@@ -93,6 +95,8 @@
 	let sourceBankIdVal = $state('');
 	let notes = $state('');
 	let expenseDate = $state(getBahrainDateString());
+	let selectedLiabilityPayable = $state<OutstandingPayableItem | null>(null);
+	let loadingLiabilityPayable = $state(false);
 
 	// Contra fields
 	let contraForm = $state({
@@ -196,6 +200,36 @@
 	const selectedBankAccount = $derived(
 		bankAccounts.find((b) => String(b.id) === sourceBankIdVal) || null
 	);
+
+	$effect(() => {
+		const cat = selectedCategory;
+		if (activeTab !== 'general' || !cat || cat.category !== 'Liability') {
+			selectedLiabilityPayable = null;
+			loadingLiabilityPayable = false;
+			return;
+		}
+		let cancelled = false;
+		loadingLiabilityPayable = true;
+		getOutstandingPayableDetail(cat.id)
+			.then((detail) => {
+				if (!cancelled) {
+					selectedLiabilityPayable = detail.payable;
+				}
+			})
+			.catch(() => {
+				if (!cancelled) {
+					selectedLiabilityPayable = null;
+				}
+			})
+			.finally(() => {
+				if (!cancelled) {
+					loadingLiabilityPayable = false;
+				}
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
 
 	// ─── Head Balance Derived States ─────────────────────────────────────────────
 	const agentOptions = $derived(
@@ -664,6 +698,18 @@
 			return;
 		}
 
+		if (
+			selectedLiabilityPayable &&
+			selectedLiabilityPayable.totalDueAmount > 0 &&
+			parsedAmount > selectedLiabilityPayable.balanceLeft
+		) {
+			addToast(
+				`Payment (${parsedAmount.toFixed(3)} BHD) exceeds remaining balance left (${selectedLiabilityPayable.balanceLeft.toFixed(3)} BHD). Adjust Total Due first if needed.`,
+				'error'
+			);
+			return;
+		}
+
 		isSubmitting = true;
 		try {
 			const categoryId = parseInt(expenseCategoryIdVal);
@@ -734,6 +780,20 @@
 
 		const querySupplierId = $page.url.searchParams.get('supplierId');
 		const queryType = $page.url.searchParams.get('type');
+		const queryCategoryId = $page.url.searchParams.get('categoryId');
+
+		if (queryCategoryId && !querySupplierId && queryTab !== 'contra' && queryTab !== 'transfer' && queryTab !== 'head' && queryTab !== 'salary') {
+			const matchedCat = categories.find((c) => String(c.id) === queryCategoryId);
+			if (matchedCat) {
+				activeTab = 'general';
+				expenseCategoryIdVal = String(matchedCat.id);
+				if (!description) {
+					description = matchedCat.category === 'Liability'
+						? `Repayment to ${matchedCat.name}`
+						: `Payment for ${matchedCat.name}`;
+				}
+			}
+		}
 
 		if (querySupplierId) {
 			activeTab = 'supplier';
@@ -1510,6 +1570,67 @@
 						{/each}
 					</select>
 					<p class="text-[11px] text-muted-foreground">{helpText}</p>
+					{#if selectedCategory?.category === 'Liability'}
+						<div class="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+							<div class="flex items-center justify-between gap-2 text-xs">
+								<span class="font-bold text-foreground">Outstanding Payable Schedule</span>
+								<a
+									href={`/outstanding-payables/${selectedCategory.id}`}
+									class="text-[11px] font-semibold text-amber-700 hover:underline"
+								>
+									Manage Due &amp; Schedule →
+								</a>
+							</div>
+							{#if loadingLiabilityPayable}
+								<p class="text-[11px] text-muted-foreground">Loading liability balance...</p>
+							{:else if selectedLiabilityPayable}
+								<div class="grid grid-cols-3 gap-2 text-center">
+									<div class="bg-background border border-border rounded-lg p-2">
+										<span class="text-[10px] text-muted-foreground block">Total Due</span>
+										<span class="text-xs font-bold font-mono text-foreground">
+											{selectedLiabilityPayable.totalDueAmount.toFixed(3)} BHD
+										</span>
+									</div>
+									<div class="bg-background border border-border rounded-lg p-2">
+										<span class="text-[10px] text-muted-foreground block">Paid (+Pending)</span>
+										<span class="text-xs font-bold font-mono text-emerald-600">
+											{(selectedLiabilityPayable.totalPaidAmount + selectedLiabilityPayable.pendingAmount).toFixed(3)} BHD
+										</span>
+									</div>
+									<div class="bg-background border border-border rounded-lg p-2">
+										<span class="text-[10px] text-muted-foreground block">Balance Left</span>
+										<span class="text-xs font-bold font-mono {selectedLiabilityPayable.balanceLeft > 0 ? 'text-amber-700' : 'text-emerald-600'}">
+											{selectedLiabilityPayable.balanceLeft.toFixed(3)} BHD
+										</span>
+									</div>
+								</div>
+								{#if selectedLiabilityPayable.totalDueAmount > 0 && selectedLiabilityPayable.balanceLeft > 0}
+									<div class="flex items-center justify-between text-[11px]">
+										<span class="text-muted-foreground">
+											{#if parseFloat(amount || '0') > selectedLiabilityPayable.balanceLeft}
+												<span class="text-rose-600 font-semibold">
+													Warning: Amount exceeds Balance Left ({selectedLiabilityPayable.balanceLeft.toFixed(3)} BHD).
+												</span>
+											{:else}
+												Remaining balance will enforce against overpayment.
+											{/if}
+										</span>
+										<button
+											type="button"
+											onclick={() => (amount = selectedLiabilityPayable!.balanceLeft.toFixed(3))}
+											class="font-semibold text-amber-700 hover:underline cursor-pointer"
+										>
+											Fill Balance Left
+										</button>
+									</div>
+								{:else if !selectedLiabilityPayable.hasScheduleConfigured}
+									<p class="text-[11px] text-muted-foreground">
+										Due amount is not set yet. Payments are allowed, or set Total Due in Outstanding Payables.
+									</p>
+								{/if}
+							{/if}
+						</div>
+					{/if}
 				</div>
 			{/if}
 

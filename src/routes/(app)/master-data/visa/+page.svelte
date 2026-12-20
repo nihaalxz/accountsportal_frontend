@@ -40,6 +40,7 @@
 	let countryFormName = $state('');
 	let countryFormCode = $state('');
 	let countryFormActive = $state(true);
+	let countryFormHandledByOperations = $state(false);
 	let savingCountry = $state(false);
 
 	// Packages State
@@ -112,6 +113,7 @@
 		countryFormName = '';
 		countryFormCode = '';
 		countryFormActive = true;
+		countryFormHandledByOperations = false;
 		showCountryModal = true;
 	}
 
@@ -120,6 +122,7 @@
 		countryFormName = c.name;
 		countryFormCode = c.code || '';
 		countryFormActive = c.isActive;
+		countryFormHandledByOperations = !!c.handledByOperations;
 		showCountryModal = true;
 	}
 
@@ -136,13 +139,15 @@
 				await updateVisaCountry(editingCountry.id, {
 					name: countryFormName.trim(),
 					code: countryFormCode.trim() ? countryFormCode.trim() : null,
-					isActive: countryFormActive
+					isActive: countryFormActive,
+					handledByOperations: countryFormHandledByOperations
 				});
 				toast.success(`Country '${countryFormName}' updated successfully.`);
 			} else {
 				await createVisaCountry({
 					name: countryFormName.trim(),
-					code: countryFormCode.trim() ? countryFormCode.trim() : null
+					code: countryFormCode.trim() ? countryFormCode.trim() : null,
+					handledByOperations: countryFormHandledByOperations
 				});
 				toast.success(`Country '${countryFormName}' created successfully.`);
 			}
@@ -160,7 +165,8 @@
 			await updateVisaCountry(c.id, {
 				name: c.name,
 				code: c.code,
-				isActive: !c.isActive
+				isActive: !c.isActive,
+				handledByOperations: !!c.handledByOperations
 			});
 			toast.success(`Country '${c.name}' ${!c.isActive ? 'activated' : 'deactivated'}.`);
 			await loadAllData();
@@ -357,6 +363,7 @@
 									<th class="p-4">Country Name</th>
 									<th class="p-4 w-32">ISO / Short Code</th>
 									<th class="p-4 text-center w-32">Active Packages</th>
+									<th class="p-4 text-center w-40">Handled By</th>
 									<th class="p-4 text-center w-32">Status</th>
 									<th class="p-4 text-right w-40">Actions</th>
 								</tr>
@@ -369,6 +376,17 @@
 										<td class="p-4 font-mono text-muted-foreground">{c.code || '—'}</td>
 										<td class="p-4 text-center font-mono font-bold text-foreground">
 											{c.packagesCount}
+										</td>
+										<td class="p-4 text-center">
+											{#if c.handledByOperations}
+												<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 border border-indigo-500/20">
+													Operations Portal
+												</span>
+											{:else}
+												<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-muted text-muted-foreground border border-border">
+													Accounts Only
+												</span>
+											{/if}
 										</td>
 										<td class="p-4 text-center">
 											{#if c.isActive}
@@ -542,6 +560,16 @@
 						bind:value={countryFormCode}
 						class="h-9 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 uppercase"
 					/>
+				</div>
+
+				<div class="rounded-xl border border-border bg-muted/20 p-3 space-y-1">
+					<div class="flex items-center gap-2">
+						<input id="cHandledByOps" type="checkbox" bind:checked={countryFormHandledByOperations} class="rounded border-border text-primary" />
+						<label for="cHandledByOps" class="font-semibold text-foreground cursor-pointer">Handled by Operations Team</label>
+					</div>
+					<p class="text-[11px] text-muted-foreground leading-relaxed pl-5">
+						When checked, visas for this country go through the Operations Portal queue and keep their operational status on deal close. When unchecked, closing the deal automatically marks the visa as Approved.
+					</p>
 				</div>
 
 				{#if editingCountry}

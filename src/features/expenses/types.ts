@@ -17,10 +17,21 @@ export interface ExpenseHeaderResponse {
 	createdAt: string;
 }
 
+export interface OutstandingPayableSetupDto {
+	payableType: string;
+	totalDueAmount: number;
+	openingPaidAmount: number;
+	installmentAmount?: number | null;
+	nextDueDate?: string | null;
+	frequency?: string | null;
+	notes?: string | null;
+}
+
 export interface CreateExpenseHeaderRequest {
 	name: string;
 	category: string;
 	description: string | null;
+	payableSetup?: OutstandingPayableSetupDto | null;
 }
 
 export interface ExpenseCategorySummaryDto {

@@ -48,6 +48,7 @@
 	import SupplierPaymentRejectDialog from '$lib/components/SupplierPaymentRejectDialog.svelte';
 	import { previewDocument } from '$lib/utils/preview-document';
 	import { createIdempotentOperation } from '$lib/utils/idempotency';
+	import { getVisaCountries, type VisaCountryResponse } from '$features/visa-master/api';
 
 	function getInvoiceEntityType(type: string): string {
 		const map: Record<string, string> = {
@@ -84,6 +85,7 @@
 	let systemUsers = $state<StaffUserResponse[]>([]);
 	let headsList = $state<any[]>([]);
 	let agentsList = $state<any[]>([]);
+	let visaCountries = $state<VisaCountryResponse[]>([]);
 	let selectedCashAccountIdVal = $state('');
 
 	// Booking status confirmation modal state
@@ -429,6 +431,30 @@
 		(sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')
 	);
 	const isDealCancelledBooking = $derived(normBookingProcessingStatus === 'deal cancelled');
+
+	const dealCloseConfirmMessage = $derived.by(() => {
+		const normSvc = (serviceType || '').trim().toLowerCase();
+		if (normSvc === 'visa' || normSvc === 'visas') {
+			const countryName = (sd?.countryName || sd?.country || '').trim();
+			const matchedCountry = visaCountries.find(
+				(c) =>
+					(sd?.countryId && Number(c.id) === Number(sd.countryId)) ||
+					(countryName && c.name.trim().toLowerCase() === countryName.toLowerCase())
+			);
+			const handledByOps = matchedCountry
+				? !!matchedCountry.handledByOperations
+				: countryName.toLowerCase() === 'bahrain';
+
+			if (handledByOps) {
+				return 'Are you sure you want to mark this deal as closed? Once deal is closed, supplier payouts, purchase returns, and customer refunds will be locked. Operational status will remain managed by Operations. (Only Master Accountants can unlock this deal later).';
+			}
+			return 'Are you sure you want to mark this deal as closed? Since this visa country is handled by Accounts, closing the deal will also mark its processing status as Approved and lock supplier payouts, purchase returns, and customer refunds. (Only Master Accountants can unlock this deal later).';
+		}
+		if (normSvc === 'flights' || normSvc === 'flight') {
+			return 'Are you sure you want to mark this deal as closed? Closing the deal will mark its processing status as Success and lock supplier payouts, purchase returns, and customer refunds. (Only Master Accountants can unlock this deal later).';
+		}
+		return 'Are you sure you want to mark this deal as closed? Closing the deal will mark its processing status as Completed and lock supplier payouts, purchase returns, and customer refunds. (Only Master Accountants can unlock this deal later).';
+	});
 
 	$effect(() => {
 		const isVisa = serviceType === 'visa' || serviceType === 'visas';
@@ -1030,7 +1056,17 @@
 			const res = await apiFetch<any>(`api/sales-entries/${segment}/${bookingId}`);
 			detail = res;
 
-			await Promise.all([loadCashAccounts(), loadBanks(), loadSuppliersList(), loadHeadsAndAgents(), loadSystemUsers()]);
+			const tasks: Promise<any>[] = [loadCashAccounts(), loadBanks(), loadSuppliersList(), loadHeadsAndAgents(), loadSystemUsers()];
+			if (segment === 'visa') {
+				tasks.push(
+					getVisaCountries(true)
+						.then((countries) => {
+							visaCountries = countries || [];
+						})
+						.catch(() => {})
+				);
+			}
+			await Promise.all(tasks);
 		} catch (err: any) {
 			if (err?.status === 503 || err?.message?.includes('unavailable')) {
 				error = 'Sales portal service is unavailable. Please ensure the backend is running.';
@@ -3021,7 +3057,7 @@
 <ConfirmationDialog
 	bind:open={showMarkDealClosedModal}
 	title="Mark as Deal Closed"
-	message="Are you sure you want to mark this deal as closed? Once deal is closed, supplier payouts, purchase returns, and customer refunds will be locked. (Only Master Accountants can unlock this deal later)."
+	message={dealCloseConfirmMessage}
 	confirmLabel="Mark as Deal Closed"
 	isDestructive={false}
 	onConfirm={handleMarkAsDealClosed}
