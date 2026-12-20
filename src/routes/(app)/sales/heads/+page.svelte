@@ -8,6 +8,7 @@
 	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import { DateDisplay } from '$lib/components';
+	import { getBahrainPresetRanges } from '$lib/formatters/date';
 	import { Button } from '$lib/components/ui/button';
 	import { exportToCSV as downloadCSV } from '$lib/utils/csv-exporter';
 	import { previewDocument } from '$lib/utils/preview-document';
@@ -39,7 +40,8 @@
 		TrendingDown,
 		ArrowUpDown,
 		ArrowUp,
-		ArrowDown
+		ArrowDown,
+		Calendar
 	} from 'lucide-svelte';
 
 	// ─── Interfaces ─────────────────────────────────────────────────────────────
@@ -116,16 +118,31 @@
 	];
 
 	type BalanceFilter = 'all' | 'positive' | 'negative' | 'nonzero' | 'zero';
+	type DatePreset = 'all' | 'today' | 'this_month' | 'custom';
 	let search = $state('');
 	let selectedSalesmanId = $state<string>('all');
 	let selectedType = $state<'all' | 'customer' | 'agent'>('all');
 	let balanceFilter = $state<BalanceFilter>('all');
+	let startDate = $state('');
+	let endDate = $state('');
+	let showCustomDateInputs = $state(false);
+	let startDateInputEl = $state<HTMLInputElement | null>(null);
 	let currentPage = $state(1);
 	let pageSize = $state(50);
 	let totalCount = $state(0);
 	let totalPages = $state(1);
 	let sortBy = $state<HeadSortField>('createdAt');
 	let sortOrder = $state<'asc' | 'desc'>('desc');
+
+	const activeDatePreset = $derived.by<DatePreset>(() => {
+		if (!startDate && !endDate) {
+			return showCustomDateInputs ? 'custom' : 'all';
+		}
+		const { today, thisMonth } = getBahrainPresetRanges();
+		if (startDate === today.startDate && endDate === today.endDate) return 'today';
+		if (startDate === thisMonth.startDate && endDate === thisMonth.endDate) return 'this_month';
+		return 'custom';
+	});
 
 	function syncUrlParams() {
 		if (typeof window === 'undefined') return;
@@ -139,6 +156,8 @@
 		if (selectedType !== 'all') params.set('type', selectedType);
 		if (balanceFilter !== 'all') params.set('balanceFilter', balanceFilter);
 		if (selectedSalesmanId && selectedSalesmanId !== 'all') params.set('salesmanId', selectedSalesmanId);
+		if (startDate) params.set('startDate', startDate);
+		if (endDate) params.set('endDate', endDate);
 		if (search.trim()) params.set('search', search.trim());
 
 		const qs = params.toString();
@@ -228,6 +247,14 @@
 				params.append('balanceFilter', balanceFilter);
 			}
 
+			if (startDate) {
+				params.append('startDate', startDate);
+			}
+
+			if (endDate) {
+				params.append('endDate', endDate);
+			}
+
 			const res = await apiFetch<PagedResponse<HeadSummary>>(`api/sales-entries/heads?${params.toString()}`);
 			if (res) {
 				heads = res.items || [];
@@ -262,9 +289,14 @@
 
 	async function fetchSummary() {
 		try {
-			const url = selectedSalesmanId && selectedSalesmanId !== 'all'
-				? `api/sales-entries/heads/summary?salesmanId=${selectedSalesmanId}`
-				: 'api/sales-entries/heads/summary';
+			const sumParams = new URLSearchParams();
+			if (selectedSalesmanId && selectedSalesmanId !== 'all') {
+				sumParams.set('salesmanId', selectedSalesmanId);
+			}
+			if (startDate) sumParams.set('startDate', startDate);
+			if (endDate) sumParams.set('endDate', endDate);
+			const qs = sumParams.toString();
+			const url = qs ? `api/sales-entries/heads/summary?${qs}` : 'api/sales-entries/heads/summary';
 			const res = await apiFetch<HeadSummaryStats>(url);
 			if (res) {
 				if (typeof res.totalFinalizedProfit !== 'number') {
@@ -279,10 +311,13 @@
 
 		// Fallback: calculate summary stats from heads directory so KPI cards are never 0
 		try {
-			let fallbackUrl = 'api/sales-entries/heads?page=1&pageSize=5000';
+			const fbParams = new URLSearchParams({ page: '1', pageSize: '5000' });
 			if (selectedSalesmanId && selectedSalesmanId !== 'all') {
-				fallbackUrl += `&salesmanId=${selectedSalesmanId}`;
+				fbParams.set('salesmanId', selectedSalesmanId);
 			}
+			if (startDate) fbParams.set('startDate', startDate);
+			if (endDate) fbParams.set('endDate', endDate);
+			const fallbackUrl = `api/sales-entries/heads?${fbParams.toString()}`;
 			const [allHeadsRes, finalizedProfitFallback] = await Promise.all([
 				apiFetch<PagedResponse<HeadSummary>>(fallbackUrl),
 				fetchFinalizedProfitFallback()
@@ -374,11 +409,52 @@
 		fetchHeads();
 	}
 
+	function handleDatePreset(preset: DatePreset) {
+		if (preset === 'all') {
+			showCustomDateInputs = false;
+			startDate = '';
+			endDate = '';
+			currentPage = 1;
+			syncUrlParams();
+			fetchHeads();
+			fetchSummary();
+			return;
+		}
+		if (preset === 'custom') {
+			showCustomDateInputs = true;
+			setTimeout(() => startDateInputEl?.focus(), 0);
+			return;
+		}
+		const { today, thisMonth } = getBahrainPresetRanges();
+		const range = preset === 'today' ? today : thisMonth;
+		showCustomDateInputs = false;
+		startDate = range.startDate;
+		endDate = range.endDate;
+		currentPage = 1;
+		syncUrlParams();
+		fetchHeads();
+		fetchSummary();
+	}
+
+	function handleCustomDateChange() {
+		showCustomDateInputs = true;
+		if (startDate && endDate && startDate > endDate) {
+			endDate = startDate;
+		}
+		currentPage = 1;
+		syncUrlParams();
+		fetchHeads();
+		fetchSummary();
+	}
+
 	function resetAllFilters() {
 		search = '';
 		selectedSalesmanId = 'all';
 		selectedType = 'all';
 		balanceFilter = 'all';
+		showCustomDateInputs = false;
+		startDate = '';
+		endDate = '';
 		sortBy = 'createdAt';
 		sortOrder = 'desc';
 		currentPage = 1;
@@ -433,7 +509,9 @@
 			salesmanId: selectedSalesmanId !== 'all' ? selectedSalesmanId : undefined,
 			sortBy,
 			sortOrder,
-			balanceFilter: balanceFilter !== 'all' ? balanceFilter : undefined
+			balanceFilter: balanceFilter !== 'all' ? balanceFilter : undefined,
+			startDate: startDate || undefined,
+			endDate: endDate || undefined
 		});
 		toast.info('Generating Client Heads PDF report...');
 	}
@@ -560,6 +638,19 @@
 		const qBalance = sp.get('balanceFilter');
 		if (qBalance && ['all', 'positive', 'negative', 'nonzero', 'zero'].includes(qBalance.toLowerCase())) {
 			balanceFilter = qBalance.toLowerCase() as BalanceFilter;
+		}
+		const dateYmdRegex = /^\d{4}-\d{2}-\d{2}$/;
+		const qStartDate = sp.get('startDate')?.trim() || '';
+		const qEndDate = sp.get('endDate')?.trim() || '';
+		if (dateYmdRegex.test(qStartDate)) startDate = qStartDate;
+		if (dateYmdRegex.test(qEndDate)) endDate = qEndDate;
+		if (startDate || endDate) {
+			const { today, thisMonth } = getBahrainPresetRanges();
+			const isToday = startDate === today.startDate && endDate === today.endDate;
+			const isMonth = startDate === thisMonth.startDate && endDate === thisMonth.endDate;
+			if (!isToday && !isMonth) {
+				showCustomDateInputs = true;
+			}
 		}
 		const qSearch = sp.get('search');
 		if (qSearch) {
@@ -831,6 +922,82 @@
 			</div>
 		</div>
 
+		<!-- Date Range Filter Row -->
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-border/40 text-xs">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground mr-1">
+					<Calendar class="h-3.5 w-3.5 text-primary" />
+					Created Date:
+				</span>
+				<button
+					type="button"
+					onclick={() => handleDatePreset('all')}
+					class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap {activeDatePreset === 'all' ? 'bg-primary text-primary-foreground border-primary shadow-xs' : 'border-border bg-background hover:bg-muted text-muted-foreground'}"
+				>
+					All Time
+				</button>
+				<button
+					type="button"
+					onclick={() => handleDatePreset('today')}
+					class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap {activeDatePreset === 'today' ? 'bg-primary text-primary-foreground border-primary shadow-xs' : 'border-border bg-background hover:bg-muted text-muted-foreground'}"
+				>
+					Today
+				</button>
+				<button
+					type="button"
+					onclick={() => handleDatePreset('this_month')}
+					class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap {activeDatePreset === 'this_month' ? 'bg-primary text-primary-foreground border-primary shadow-xs' : 'border-border bg-background hover:bg-muted text-muted-foreground'}"
+				>
+					This Month
+				</button>
+				<button
+					type="button"
+					onclick={() => handleDatePreset('custom')}
+					class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap {activeDatePreset === 'custom' ? 'bg-primary text-primary-foreground border-primary shadow-xs' : 'border-border bg-background hover:bg-muted text-muted-foreground'}"
+				>
+					Custom Date
+				</button>
+			</div>
+
+			{#if showCustomDateInputs || startDate || endDate}
+				<div class="flex flex-wrap items-center gap-2 shrink-0">
+					<div class="flex items-center gap-1.5">
+						<label for="heads-start-date" class="text-[11px] font-medium text-muted-foreground whitespace-nowrap">From:</label>
+						<input
+							bind:this={startDateInputEl}
+							id="heads-start-date"
+							type="date"
+							bind:value={startDate}
+							onchange={handleCustomDateChange}
+							class="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+						/>
+					</div>
+					<div class="flex items-center gap-1.5">
+						<label for="heads-end-date" class="text-[11px] font-medium text-muted-foreground whitespace-nowrap">To:</label>
+						<input
+							id="heads-end-date"
+							type="date"
+							bind:value={endDate}
+							min={startDate || undefined}
+							onchange={handleCustomDateChange}
+							class="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+						/>
+					</div>
+					{#if startDate || endDate}
+						<button
+							type="button"
+							onclick={() => handleDatePreset('all')}
+							class="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
+							title="Clear date filter"
+						>
+							<X class="h-3 w-3" />
+							<span>Clear</span>
+						</button>
+					{/if}
+				</div>
+			{/if}
+		</div>
+
 		<!-- Search Input Row with Active Filter Chips & Role Indicator -->
 		<div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2 border-t border-border/40 text-xs">
 			<div class="relative flex-1">
@@ -842,7 +1009,7 @@
 					placeholder="Search by client name, mobile phone number, email, or nationality..."
 					bind:value={search}
 					oninput={handleSearchInput}
-					class="w-full pl-9 pr-8 py-1.5 text-xs rounded-xl border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-muted-foreground/60"
+					class="h-9 w-full pl-9 pr-8 text-xs rounded-xl border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-muted-foreground/60"
 				/>
 				{#if search}
 					<button
@@ -870,7 +1037,7 @@
 					</span>
 				{/if}
 
-				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
+				{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || startDate || endDate || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 					<Button
 						variant="ghost"
 						size="sm"
@@ -885,7 +1052,7 @@
 		</div>
 
 		<!-- Active Filters Chips row -->
-		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
+		{#if (selectedSalesmanId && selectedSalesmanId !== 'all') || selectedType !== 'all' || balanceFilter !== 'all' || startDate || endDate || search || sortBy !== 'createdAt' || sortOrder !== 'desc'}
 			<div class="flex flex-wrap items-center gap-2 pt-1 border-t border-border/30 text-[11px]">
 				<span class="text-muted-foreground text-[10px] uppercase font-bold tracking-wider">Active:</span>
 
@@ -938,6 +1105,21 @@
 							class="hover:text-destructive transition-colors ml-0.5 cursor-pointer"
 							onclick={() => handleBalanceFilterChange('all')}
 							title="Clear balance filter"
+						>
+							<X class="w-3 h-3" />
+						</button>
+					</span>
+				{/if}
+
+				{#if startDate || endDate}
+					<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-primary/10 text-primary border border-primary/20 font-medium">
+						<Calendar class="w-3 h-3" />
+						Date: {startDate || 'Start'} &rarr; {endDate || 'End'}
+						<button
+							type="button"
+							class="hover:text-destructive transition-colors ml-0.5 cursor-pointer"
+							onclick={() => handleDatePreset('all')}
+							title="Clear date filter"
 						>
 							<X class="w-3 h-3" />
 						</button>

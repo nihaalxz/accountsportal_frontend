@@ -113,10 +113,10 @@
 		</button>
 
 		{#if detail}
-			<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-				<div>
+			<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+				<div class="min-w-0 flex-1">
 					<h1 class="text-xl font-bold text-foreground flex items-center gap-2">
-						<CreditCard class="h-5 w-5 text-amber-500" />
+						<CreditCard class="h-5 w-5 text-amber-500 shrink-0" />
 						<span>{detail.payable.partyName}</span>
 						<span class="px-2 py-0.5 rounded-md bg-muted text-foreground text-xs font-semibold">{detail.payable.payableType}</span>
 					</h1>
@@ -131,10 +131,10 @@
 					</p>
 				</div>
 
-				<div class="flex items-center gap-2">
+				<div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
 					<Button
 						variant="outline"
-						class="rounded-xl text-xs h-9 cursor-pointer"
+						class="rounded-xl text-xs h-9 cursor-pointer whitespace-nowrap"
 						onclick={() => {
 							adjustMode = 'increase';
 							adjustAmount = '';
@@ -142,10 +142,10 @@
 							showAdjustModal = true;
 						}}
 					>
-						<SlidersHorizontal class="h-3.5 w-3.5 mr-1.5" /> Adjust Due
+						<SlidersHorizontal class="h-3.5 w-3.5 mr-1.5 shrink-0" /> Adjust Due
 					</Button>
 					<Button
-						class="rounded-xl text-xs h-9 cursor-pointer"
+						class="rounded-xl text-xs h-9 cursor-pointer whitespace-nowrap"
 						onclick={() => goto(`/payments/new?categoryId=${detail?.payable.expenseHeaderId}`)}
 					>
 						Log Payment in Treasury

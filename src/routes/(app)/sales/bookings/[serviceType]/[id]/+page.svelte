@@ -9,6 +9,7 @@
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
 	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection } from '$features/suppliers/api';
+	import { validateSupplierPaymentAgainstPayableSale } from '$features/suppliers/payment-validation';
 	import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
 	import type { StaffUserResponse } from '$features/staffs/types/staff-types';
 	import type { AccountResponse } from '$features/cash-accounts/types';
@@ -742,6 +743,10 @@
 	async function submitEditGovtFeeForm(e: Event) {
 		e.preventDefault();
 		if (editGovtFeeAmount == null || isNaN(editGovtFeeAmount) || editGovtFeeAmount < 0) return;
+		if (!editGovtFeeValidation.valid) {
+			toast.error(editGovtFeeValidation.errorMessage || 'Supplier payment cannot exceed payable sale amount');
+			return;
+		}
 		actionLoading = true;
 		try {
 			await updateSupplierPayment(editGovtFeePaymentId, {
@@ -877,6 +882,26 @@
 	let paySourceId = $state('');
 	let payRefNum = $state('');
 	let payDesc = $state('');
+
+	const payValidation = $derived(
+		validateSupplierPaymentAgainstPayableSale({
+			paymentAmount: payAmount,
+			payableSaleAmount: sd?.payableAmount,
+			existingPayments: detail?.supplierPayments,
+			approvedPurchaseReturnsTotal: totalPurchaseReturns,
+			excludePaymentId: approvingPendingPayment?.id ?? null
+		})
+	);
+
+	const editGovtFeeValidation = $derived(
+		validateSupplierPaymentAgainstPayableSale({
+			paymentAmount: editGovtFeeAmount,
+			payableSaleAmount: sd?.payableAmount,
+			existingPayments: detail?.supplierPayments,
+			approvedPurchaseReturnsTotal: totalPurchaseReturns,
+			excludePaymentId: editGovtFeePaymentId || null
+		})
+	);
 
 	function switchPaySupplierMode(walkIn: boolean) {
 		payIsWalkIn = walkIn;
@@ -1156,6 +1181,10 @@
 		e.preventDefault();
 		if (actionLoading) return;
 		if (payAmount == null || isNaN(payAmount) || payAmount < 0) return;
+		if (!payValidation.valid) {
+			toast.error(payValidation.errorMessage || 'Supplier payment cannot exceed payable sale amount');
+			return;
+		}
 		if (payIsWalkIn) {
 			if (!payWalkInName.trim()) {
 				toast.error('Please enter the temporary/walk-in supplier name.');
@@ -2836,7 +2865,7 @@
 
 					<div class="space-y-1.5">
 						<label for="pay-amount" class="block font-semibold text-foreground">Payment Amount <span class="text-red-500">*</span></label>
-						<Input id="pay-amount" type="number" step="0.001" min="0" bind:value={payAmount} required />
+						<Input id="pay-amount" type="number" step="0.001" min="0" max={Number.isFinite(payValidation.remainingAllowance) ? payValidation.remainingAllowance.toFixed(3) : undefined} bind:value={payAmount} required />
 					</div>
 
 					<div class="space-y-1.5">
@@ -2874,6 +2903,13 @@
 						</div>
 					{/if}
 
+					{#if !payValidation.valid}
+						<div class="col-span-2 p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-700 dark:text-rose-400 font-medium text-[11px] flex items-center gap-1.5">
+							<AlertCircle class="h-4 w-4 shrink-0 text-rose-500" />
+							<span>{payValidation.errorMessage} (Max allowed: {payValidation.remainingAllowance.toFixed(3)} BHD).</span>
+						</div>
+					{/if}
+
 					{#if !payIsWalkIn && (payMethod === 'supplier_wallet' || payMethod === 'credit') && selectedPaySupplier && payAmount != null && !isNaN(payAmount) && (selectedPaySupplier.wallet ?? 0) - payAmount < 0}
 						<div class="col-span-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-400 font-medium text-[11px] flex items-center gap-1.5">
 							<AlertCircle class="h-4 w-4 shrink-0 text-amber-500" />
@@ -2894,7 +2930,7 @@
 
 				<div class="flex justify-end gap-2.5 pt-4 border-t border-border/50">
 					<Button type="button" variant="outline" onclick={() => { showPaymentModal = false; approvingPendingPayment = null; }} class="rounded-xl">Cancel</Button>
-					<Button type="submit" disabled={actionLoading || (payIsWalkIn ? !payWalkInName.trim() : !paySupplierId) || payAmount == null || isNaN(payAmount) || payAmount < 0 || (payMethod !== 'credit' && payMethod !== 'supplier_wallet' && !paySourceId)} class="rounded-xl bg-primary text-white font-semibold">
+					<Button type="submit" disabled={actionLoading || !payValidation.valid || (payIsWalkIn ? !payWalkInName.trim() : !paySupplierId) || payAmount == null || isNaN(payAmount) || payAmount < 0 || (payMethod !== 'credit' && payMethod !== 'supplier_wallet' && !paySourceId)} class="rounded-xl bg-primary text-white font-semibold">
 						{#if actionLoading}<RefreshCw class="h-3 w-3 mr-1.5 animate-spin" />{/if}
 						{approvingPendingPayment ? 'Approve & Post Payment' : 'Post Payment'}
 					</Button>
@@ -3008,8 +3044,14 @@
 			<form onsubmit={submitEditGovtFeeForm} class="space-y-4 text-xs">
 				<div class="space-y-1.5">
 					<label for="editGovtAmt" class="font-semibold text-foreground">Government Fee Amount (BHD) *</label>
-					<Input id="editGovtAmt" type="number" step="0.001" min="0" bind:value={editGovtFeeAmount} required class="h-9.5 text-xs font-mono" />
+					<Input id="editGovtAmt" type="number" step="0.001" min="0" max={Number.isFinite(editGovtFeeValidation.remainingAllowance) ? editGovtFeeValidation.remainingAllowance.toFixed(3) : undefined} bind:value={editGovtFeeAmount} required class="h-9.5 text-xs font-mono" />
 				</div>
+				{#if !editGovtFeeValidation.valid}
+					<div class="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-700 dark:text-rose-400 font-medium text-[11px] flex items-center gap-1.5">
+						<AlertCircle class="h-4 w-4 shrink-0 text-rose-500" />
+						<span>{editGovtFeeValidation.errorMessage} (Max allowed: {editGovtFeeValidation.remainingAllowance.toFixed(3)} BHD).</span>
+					</div>
+				{/if}
 				<div class="space-y-1.5">
 					<label for="editGovtSupplier" class="font-semibold text-foreground">Supplier *</label>
 					<select id="editGovtSupplier" class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs font-medium" bind:value={editGovtFeeSupplierId}>
@@ -3031,7 +3073,7 @@
 					<Button type="button" variant="outline" class="rounded-xl h-9 text-xs" disabled={actionLoading} onclick={() => showEditGovtFeeModal = false}>
 						Cancel
 					</Button>
-					<Button type="submit" class="rounded-xl h-9 text-xs font-semibold bg-primary text-primary-foreground" disabled={actionLoading || editGovtFeeAmount == null || isNaN(editGovtFeeAmount) || editGovtFeeAmount < 0}>
+					<Button type="submit" class="rounded-xl h-9 text-xs font-semibold bg-primary text-primary-foreground" disabled={actionLoading || !editGovtFeeValidation.valid || editGovtFeeAmount == null || isNaN(editGovtFeeAmount) || editGovtFeeAmount < 0}>
 						{#if actionLoading}
 							<RefreshCw class="h-3.5 w-3.5 mr-1.5 animate-spin" />
 						{/if}

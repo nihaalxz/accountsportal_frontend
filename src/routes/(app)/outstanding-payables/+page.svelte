@@ -391,10 +391,10 @@
 {:else}
 <div class="space-y-6">
 	<!-- Header -->
-	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-		<div>
+	<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+		<div class="min-w-0 flex-1">
 			<h1 class="text-xl font-bold text-foreground flex items-center gap-2">
-				<CreditCard class="h-5 w-5 text-amber-500" />
+				<CreditCard class="h-5 w-5 text-amber-500 shrink-0" />
 				<span>Outstanding Payables</span>
 			</h1>
 			<p class="text-xs text-muted-foreground mt-0.5">
@@ -402,15 +402,15 @@
 			</p>
 		</div>
 
-		<div class="flex flex-wrap items-center gap-2">
-			<Button variant="outline" class="rounded-xl text-xs h-9 cursor-pointer" onclick={() => goto('/payments')}>
-				<Landmark class="h-3.5 w-3.5 mr-1.5" /> Payments (Liability Bucket)
+		<div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+			<Button variant="outline" class="rounded-xl text-xs h-9 cursor-pointer whitespace-nowrap" onclick={() => goto('/payments')}>
+				<Landmark class="h-3.5 w-3.5 mr-1.5 shrink-0" /> Payments (Liability Bucket)
 			</Button>
 			<Button
-				class="rounded-xl text-xs h-9 cursor-pointer font-semibold"
+				class="rounded-xl text-xs h-9 cursor-pointer font-semibold whitespace-nowrap"
 				onclick={() => goto('/payments/expenses/create-header?bucket=Liability')}
 			>
-				<Plus class="h-3.5 w-3.5 mr-1" /> New Liability Header
+				<Plus class="h-3.5 w-3.5 mr-1 shrink-0" /> New Liability Header
 			</Button>
 		</div>
 	</div>
@@ -493,17 +493,17 @@
 			<option value="Paused">Paused</option>
 		</select>
 
-		<label class="flex items-center gap-1.5 cursor-pointer text-muted-foreground font-medium px-2">
+		<label class="flex items-center gap-1.5 cursor-pointer text-muted-foreground font-medium px-2 whitespace-nowrap shrink-0">
 			<input type="checkbox" bind:checked={hideSettled} onchange={() => loadData()} class="rounded border-border" />
 			<span>Hide Settled</span>
 		</label>
 
-		<div class="flex items-center gap-2 ml-auto">
-			<Button variant="outline" class="h-9 rounded-xl text-xs cursor-pointer" onclick={() => loadData()}>
-				<RefreshCw class="h-3.5 w-3.5 mr-1" /> Refresh
+		<div class="flex items-center gap-2 ml-auto shrink-0">
+			<Button variant="outline" class="h-9 rounded-xl text-xs cursor-pointer whitespace-nowrap" onclick={() => loadData()}>
+				<RefreshCw class="h-3.5 w-3.5 mr-1 shrink-0" /> Refresh
 			</Button>
-			<Button variant="outline" class="h-9 rounded-xl text-xs cursor-pointer" onclick={handleExportCSV} disabled={items.length === 0}>
-				<FileSpreadsheet class="h-3.5 w-3.5 mr-1" /> Export CSV
+			<Button variant="outline" class="h-9 rounded-xl text-xs cursor-pointer whitespace-nowrap" onclick={handleExportCSV} disabled={items.length === 0}>
+				<FileSpreadsheet class="h-3.5 w-3.5 mr-1 shrink-0" /> Export CSV
 			</Button>
 		</div>
 	</div>
@@ -595,23 +595,23 @@
 									</span>
 								</td>
 								<td class="p-4 text-right">
-									<div class="flex items-center justify-end gap-1.5">
+									<div class="flex items-center justify-end gap-1.5 whitespace-nowrap">
 										<Button
 											variant="outline"
-											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer"
+											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
 											onclick={() => openProfileModal(item)}
 										>
 											{item.hasScheduleConfigured ? 'Edit Schedule' : 'Set Due'}
 										</Button>
 										<Button
 											variant="outline"
-											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer"
+											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
 											onclick={() => openAdjustModal(item)}
 										>
-											<SlidersHorizontal class="h-3 w-3 mr-1" /> Adjust
+											<SlidersHorizontal class="h-3 w-3 mr-1 shrink-0" /> Adjust
 										</Button>
 										<Button
-											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer"
+											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
 											disabled={item.totalDueAmount > 0 && item.balanceLeft <= 0}
 											onclick={() => openPayModal(item)}
 										>
@@ -619,7 +619,7 @@
 										</Button>
 										<Button
 											variant="ghost"
-											class="h-7 px-2 text-[11px] rounded-lg cursor-pointer"
+											class="h-7 px-2 text-[11px] rounded-lg cursor-pointer shrink-0"
 											onclick={() => goto(`/outstanding-payables/${item.expenseHeaderId}`)}
 											title="View Statement & Payments"
 										>
