@@ -378,6 +378,7 @@ export interface NotificationEmailLog {
 	sentAt?: string | null;
 	createdAt: string;
 	updatedAt: string;
+	bodyHtml?: string | null;
 }
 
 export interface NotificationEmailLogsResponse {

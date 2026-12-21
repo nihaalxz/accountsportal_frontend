@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
-  import PageHeader from '$lib/components/PageHeader.svelte';
   import { formatDateTime } from '$lib/formatters/date';
   import { currentUser, hasRole } from '$lib/stores/auth';
   import { Button } from '$lib/components/ui/button';
@@ -82,6 +81,7 @@
   const logsPageSize = 25;
   let logsTotalCount = $state(0);
   let logsTotalPages = $state(0);
+  let selectedLogPreview = $state<NotificationEmailLog | null>(null);
 
   async function loadEmailLogs(targetPage = logsPage) {
     if (!isMasterAccountant) return;
@@ -734,64 +734,73 @@
   }
 </script>
 
-<PageHeader title="Email" description="Private accounts mailbox — send, receive, star, and manage drafts.">
-  <div class="flex flex-wrap items-center gap-2">
-    {#if isMasterAccountant}
-      <div class="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
-        <button
-          type="button"
-          onclick={() => switchView('mailbox')}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer {activeView === 'mailbox' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
-        >
-          <Mail class="h-3.5 w-3.5" />
-          <span>Mailbox</span>
-        </button>
-        <button
-          type="button"
-          onclick={() => switchView('system_logs')}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer {activeView === 'system_logs' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
-        >
-          <ShieldCheck class="h-3.5 w-3.5" />
-          <span>System Email Logs</span>
-        </button>
-      </div>
-    {/if}
-
-    {#if activeView === 'mailbox' && accountStatus?.isConnected}
-      {#if (accountStatus.accounts?.length ?? 0) > 1}
-        <select
-          aria-label="Switch active email account"
-          value={selectedAccountId ?? accountStatus.activeAccountId ?? ''}
-          onchange={(e) => {
-            const id = Number((e.currentTarget as HTMLSelectElement).value);
-            if (id) switchAccount(id);
-          }}
-          disabled={switchingAccount}
-          class="h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-        >
-          {#each accountStatus.accounts ?? [] as acc (acc.id)}
-            <option value={acc.id}>
-              {acc.provider === 'Google' ? 'Gmail: ' : 'IMAP: '}{acc.emailAddress}
-            </option>
-          {/each}
-        </select>
-      {:else}
-        <span class="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 font-medium">
-          <Lock class="h-3 w-3" />
-          <span>{accountStatus.emailAddress}</span>
-        </span>
-      {/if}
-      <Button variant="outline" size="sm" onclick={openAddAccount} class="gap-1.5 text-xs">
-        <Plus class="h-3.5 w-3.5" />
-        <span>Add Account</span>
-      </Button>
-      <Button variant="outline" size="sm" onclick={() => handleDisconnect(selectedAccountId)} class="gap-1.5 text-xs">
-        <LogOut class="h-3.5 w-3.5" />
-        <span>Disconnect</span>
-      </Button>
-    {/if}
+<div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-border pb-5 mb-6">
+  <div class="min-w-0 flex-1">
+    <h1 class="text-3xl font-bold tracking-tight text-foreground">Email</h1>
+    <p class="text-sm text-muted-foreground mt-1.5">
+      Private accounts mailbox — send, receive, star, and manage drafts.
+    </p>
   </div>
-</PageHeader>
+
+  {#if isMasterAccountant || (activeView === 'mailbox' && accountStatus?.isConnected)}
+    <div class="flex flex-wrap items-center gap-2 xl:flex-nowrap xl:justify-end shrink-0">
+      {#if isMasterAccountant}
+        <div class="inline-flex h-8 items-center rounded-lg border border-border bg-muted/40 p-0.5 shrink-0">
+          <button
+            type="button"
+            onclick={() => switchView('mailbox')}
+            class="inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer {activeView === 'mailbox' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
+          >
+            <Mail class="h-3.5 w-3.5 shrink-0" />
+            <span>Mailbox</span>
+          </button>
+          <button
+            type="button"
+            onclick={() => switchView('system_logs')}
+            class="inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer {activeView === 'system_logs' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
+          >
+            <ShieldCheck class="h-3.5 w-3.5 shrink-0" />
+            <span>System Email Logs</span>
+          </button>
+        </div>
+      {/if}
+
+      {#if activeView === 'mailbox' && accountStatus?.isConnected}
+        {#if (accountStatus.accounts?.length ?? 0) > 1}
+          <select
+            aria-label="Switch active email account"
+            value={selectedAccountId ?? accountStatus.activeAccountId ?? ''}
+            onchange={(e) => {
+              const id = Number((e.currentTarget as HTMLSelectElement).value);
+              if (id) switchAccount(id);
+            }}
+            disabled={switchingAccount}
+            class="h-8 max-w-[220px] rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground shrink-0 focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            {#each accountStatus.accounts ?? [] as acc (acc.id)}
+              <option value={acc.id}>
+                {acc.provider === 'Google' ? 'Gmail: ' : 'IMAP: '}{acc.emailAddress}
+              </option>
+            {/each}
+          </select>
+        {:else}
+          <span class="hidden sm:inline-flex h-8 max-w-[220px] items-center gap-1.5 text-xs px-2.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 font-medium whitespace-nowrap shrink-0">
+            <Lock class="h-3 w-3 shrink-0" />
+            <span class="truncate">{accountStatus.emailAddress}</span>
+          </span>
+        {/if}
+        <Button variant="outline" size="sm" onclick={openAddAccount} class="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer">
+          <Plus class="h-3.5 w-3.5 shrink-0" />
+          <span>Add Account</span>
+        </Button>
+        <Button variant="outline" size="sm" onclick={() => handleDisconnect(selectedAccountId)} class="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer">
+          <LogOut class="h-3.5 w-3.5 shrink-0" />
+          <span>Disconnect</span>
+        </Button>
+      {/if}
+    </div>
+  {/if}
+</div>
 
 {#snippet connectionCards()}
   {#if accountError}
@@ -1072,12 +1081,13 @@
               <th class="text-left font-semibold px-4 py-2.5">Recipient</th>
               <th class="text-left font-semibold px-4 py-2.5">Subject / Error</th>
               <th class="text-left font-semibold px-4 py-2.5 whitespace-nowrap">Timestamp</th>
+              <th class="text-right font-semibold px-4 py-2.5 whitespace-nowrap">Template</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
             {#if loadingEmailLogs}
               <tr>
-                <td colspan="6" class="p-6">
+                <td colspan="7" class="p-6">
                   <div class="space-y-2">
                     {#each Array(5) as _}
                       <Skeleton class="h-10 w-full" />
@@ -1087,13 +1097,16 @@
               </tr>
             {:else if emailLogs.length === 0}
               <tr>
-                <td colspan="6" class="p-10 text-center text-muted-foreground">
+                <td colspan="7" class="p-10 text-center text-muted-foreground">
                   No notification email logs found matching the current filters.
                 </td>
               </tr>
             {:else}
               {#each emailLogs as log (log.id)}
-                <tr class="hover:bg-muted/30 transition-colors align-top">
+                <tr
+                  onclick={() => (selectedLogPreview = log)}
+                  class="hover:bg-muted/30 transition-colors align-top cursor-pointer"
+                >
                   <td class="px-4 py-3 whitespace-nowrap">
                     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border {statusBadgeClasses(log.status)}">
                       {log.status}
@@ -1142,6 +1155,20 @@
                       <div>{formatDateTime(log.createdAt)}</div>
                       <div class="text-[10px]">Logged</div>
                     {/if}
+                  </td>
+                  <td class="px-4 py-3 whitespace-nowrap text-right">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="h-7 px-2.5 text-[11px] gap-1 cursor-pointer whitespace-nowrap"
+                      onclick={(e: MouseEvent) => {
+                        e.stopPropagation();
+                        selectedLogPreview = log;
+                      }}
+                    >
+                      <Eye class="h-3 w-3 shrink-0" />
+                      <span>View</span>
+                    </Button>
                   </td>
                 </tr>
               {/each}
@@ -1707,6 +1734,91 @@
 
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {@render connectionCards()}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<!-- ─── System Email Template Preview Modal ─── -->
+{#if selectedLogPreview}
+  <div
+    class="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) selectedLogPreview = null;
+    }}
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
+    onkeydown={(e) => {
+      if (e.key === 'Escape') selectedLogPreview = null;
+    }}
+  >
+    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="px-5 py-3.5 border-b border-border flex items-start justify-between gap-3 bg-muted/20">
+        <div class="min-w-0 space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border {statusBadgeClasses(selectedLogPreview.status)}">
+              {selectedLogPreview.status}
+            </span>
+            <span class="text-xs font-semibold text-foreground">
+              {formatServiceLabel(selectedLogPreview.serviceType)} · {selectedLogPreview.documentNumber || `#${selectedLogPreview.serviceId}`}
+            </span>
+            <span class="text-[11px] text-muted-foreground capitalize">
+              ({selectedLogPreview.triggerEvent.replace(/_/g, ' ')})
+            </span>
+          </div>
+          <h3 class="font-bold text-sm text-foreground break-words">{selectedLogPreview.subject}</h3>
+          <div class="text-[11px] text-muted-foreground flex flex-wrap gap-x-4 gap-y-0.5">
+            <span>
+              <strong class="text-foreground/80">To:</strong>
+              {selectedLogPreview.recipientName ? `${selectedLogPreview.recipientName} ` : ''}
+              &lt;{selectedLogPreview.recipientEmail || 'No email on record'}&gt;
+            </span>
+            {#if selectedLogPreview.applicantNames}
+              <span>
+                <strong class="text-foreground/80">Applicant(s):</strong> {selectedLogPreview.applicantNames}
+              </span>
+            {/if}
+            <span>
+              <strong class="text-foreground/80">{selectedLogPreview.sentAt ? 'Sent' : 'Logged'}:</strong>
+              {formatDateTime(selectedLogPreview.sentAt || selectedLogPreview.createdAt)}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={() => (selectedLogPreview = null)}
+          class="text-muted-foreground hover:text-foreground cursor-pointer shrink-0 p-1 rounded-md hover:bg-muted"
+          aria-label="Close preview"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      {#if selectedLogPreview.errorMessage}
+        <div class="px-5 py-2.5 bg-destructive/10 border-b border-destructive/20 text-destructive text-xs flex items-start gap-2">
+          <AlertCircle class="h-4 w-4 shrink-0 mt-0.5" />
+          <span class="break-words">{selectedLogPreview.errorMessage}</span>
+        </div>
+      {/if}
+
+      <div class="flex-1 min-h-0 overflow-y-auto p-4 bg-muted/20">
+        {#if selectedLogPreview.bodyHtml}
+          <iframe
+            title="Sent email template preview"
+            srcdoc={selectedLogPreview.bodyHtml}
+            sandbox=""
+            class="w-full h-[540px] rounded-lg border border-border bg-[#f4f2fc]"
+          ></iframe>
+        {:else}
+          <div class="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+            <MailOpen class="h-8 w-8 mx-auto text-muted-foreground/50" />
+            <p class="text-sm font-medium text-foreground">Rendered email template not captured for this earlier record</p>
+            <p class="text-xs text-muted-foreground max-w-md mx-auto">
+              Logs recorded prior to template capture only store metadata. All newly sent, failed, or validated notification emails include the full HTML template preview here.
+            </p>
+          </div>
+        {/if}
       </div>
     </div>
   </div>
