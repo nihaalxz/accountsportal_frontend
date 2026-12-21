@@ -386,7 +386,10 @@
 							<td class="p-4">
 								<span class="font-bold text-foreground block">{row.subject}</span>
 								<span class="text-[10px] text-muted-foreground block truncate max-w-xs">
-									Customer: {row.headName || '—'}
+									{(row.clientType || '').toLowerCase() === 'agent' || (row.agentName && !row.headName) ? 'Agent' : 'Customer'}: {row.agentName || row.headName || '—'}
+									{#if row.applicantName}
+										· Applicant: {row.applicantName}
+									{/if}
 								</span>
 								{#if row.name || row.iban}
 									<div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -577,8 +580,15 @@
 						</div>
 
 						<div class="bg-card border border-border p-3 rounded-xl">
-							<span class="text-[10px] text-muted-foreground uppercase font-semibold block">Customer / Head</span>
-							<span class="text-xs font-bold text-foreground truncate block">{selectedDispute.headName || '—'}</span>
+							<span class="text-[10px] text-muted-foreground uppercase font-semibold block">
+								{(selectedDispute.clientType || '').toLowerCase() === 'agent' || (selectedDispute.agentName && !selectedDispute.headName) ? 'Agent' : 'Customer / Head'}
+							</span>
+							<span class="text-xs font-bold text-foreground truncate block">{selectedDispute.agentName || selectedDispute.headName || '—'}</span>
+						</div>
+
+						<div class="bg-card border border-border p-3 rounded-xl">
+							<span class="text-[10px] text-muted-foreground uppercase font-semibold block">Applicant</span>
+							<span class="text-xs font-bold text-foreground truncate block">{selectedDispute.applicantName || '—'}</span>
 						</div>
 
 						<div class="bg-card border border-border p-3 rounded-xl">
@@ -648,40 +658,14 @@
 						</div>
 					</div>
 
-					<!-- Wallet Preview (Informational) -->
-					{#if selectedDispute.isRefund && selectedDispute.headWallet !== null && selectedDispute.headWallet !== undefined}
-						<div class="bg-primary/5 border border-primary/20 rounded-xl p-4 space-y-2">
-							<span class="text-xs font-bold text-primary block">
-								Informational Wallet Balance Preview
+					<!-- Manual Settlement Notice -->
+					{#if selectedDispute.isRefund}
+						<div class="bg-amber-500/10 border border-amber-500/25 rounded-xl p-4 space-y-1.5">
+							<span class="text-xs font-bold text-amber-700 dark:text-amber-300 block">
+								Manual Accountant Settlement Required
 							</span>
-							<div class="flex items-center justify-between text-xs font-mono bg-card p-3 rounded-lg border border-border">
-								<div>
-									<span class="text-[10px] text-muted-foreground block font-sans">Current Customer Wallet</span>
-									<span class="font-bold text-foreground">
-										<MoneyDisplay amount={selectedDispute.headWallet} />
-									</span>
-								</div>
-
-								<ArrowRight class="h-4 w-4 text-muted-foreground" />
-
-								<div>
-									<span class="text-[10px] text-muted-foreground block font-sans">Approved Refund</span>
-									<span class="font-bold text-emerald-600">
-										+<MoneyDisplay amount={decisionAction === 'approve' ? approvedAmountInput : 0} />
-									</span>
-								</div>
-
-								<ArrowRight class="h-4 w-4 text-muted-foreground" />
-
-								<div>
-									<span class="text-[10px] text-muted-foreground block font-sans">Wallet After Approval</span>
-									<span class="font-bold text-primary">
-										<MoneyDisplay amount={selectedDispute.headWallet + (decisionAction === 'approve' ? (approvedAmountInput || 0) : 0)} />
-									</span>
-								</div>
-							</div>
-							<p class="text-[10px] text-muted-foreground">
-								Note: The wallet mutation will be executed authoritatively by Sales Portal upon decision submission.
+							<p class="text-[11px] text-muted-foreground leading-relaxed">
+								Approving this dispute records the approved amount only — it does <strong>not</strong> automatically deduct or credit the Head/Agent balance. Accountants must post the wallet/ledger adjustment manually.
 							</p>
 						</div>
 					{/if}

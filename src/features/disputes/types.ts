@@ -27,6 +27,9 @@ export interface DisputeResponse {
 	headWallet?: number | null;
 	name?: string | null;
 	iban?: string | null;
+	clientType?: string | null;
+	agentName?: string | null;
+	applicantName?: string | null;
 }
 
 export interface DisputesDashboardResponse {
