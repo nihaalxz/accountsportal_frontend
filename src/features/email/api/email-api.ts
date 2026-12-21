@@ -360,3 +360,53 @@ export async function generateAiEmailDraft(payload: AiDraftEmailPayload): Promis
 		timeoutMs: 185000
 	});
 }
+
+export interface NotificationEmailLog {
+	id: number;
+	notificationId?: string | null;
+	serviceType: string;
+	serviceId: number;
+	documentNumber?: string | null;
+	applicantNames?: string | null;
+	triggerEvent: string;
+	recipientType: string;
+	recipientName?: string | null;
+	recipientEmail?: string | null;
+	subject: string;
+	status: 'Pending' | 'Sent' | 'Failed' | 'Skipped' | string;
+	errorMessage?: string | null;
+	sentAt?: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface NotificationEmailLogsResponse {
+	items: NotificationEmailLog[];
+	totalCount: number;
+	page: number;
+	pageSize: number;
+	totalPages: number;
+}
+
+export async function getNotificationEmailLogs(params?: {
+	serviceType?: string;
+	serviceId?: number;
+	documentNumber?: string;
+	status?: string;
+	search?: string;
+	page?: number;
+	pageSize?: number;
+}): Promise<NotificationEmailLogsResponse> {
+	return apiFetch<NotificationEmailLogsResponse>('/api/accounts/email/notification-logs', {
+		params: {
+			serviceType: params?.serviceType || undefined,
+			serviceId: params?.serviceId || undefined,
+			documentNumber: params?.documentNumber?.trim() || undefined,
+			status: params?.status || undefined,
+			search: params?.search?.trim() || undefined,
+			page: params?.page ?? 1,
+			pageSize: params?.pageSize ?? 25
+		},
+		noCache: true
+	});
+}

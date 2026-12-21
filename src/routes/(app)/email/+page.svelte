@@ -3,7 +3,7 @@
   import { page } from '$app/stores';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { formatDateTime } from '$lib/formatters/date';
-  import { currentUser } from '$lib/stores/auth';
+  import { currentUser, hasRole } from '$lib/stores/auth';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -57,14 +57,83 @@
     deleteEmailPermanently,
     getAiEmailStatus,
     generateAiEmailDraft,
+    getNotificationEmailLogs,
     type EmailAccountStatus,
     type EmailFolder,
     type EmailFoldersCount,
     type EmailMessageSummary,
     type EmailMessageDetail,
     type AiEmailStatus,
-    type AiDraftMode
+    type AiDraftMode,
+    type NotificationEmailLog
   } from '$features/email/api/email-api';
+
+  const isMasterAccountant = $derived(!!$currentUser && hasRole('master_accountant'));
+  let activeView = $state<'mailbox' | 'system_logs'>('mailbox');
+
+  // System Notification Email Logs State (Master Accountant only)
+  let emailLogs = $state<NotificationEmailLog[]>([]);
+  let loadingEmailLogs = $state(false);
+  let emailLogsError = $state('');
+  let logsSearch = $state('');
+  let logsStatusFilter = $state('');
+  let logsServiceFilter = $state('');
+  let logsPage = $state(1);
+  const logsPageSize = 25;
+  let logsTotalCount = $state(0);
+  let logsTotalPages = $state(0);
+
+  async function loadEmailLogs(targetPage = logsPage) {
+    if (!isMasterAccountant) return;
+    loadingEmailLogs = true;
+    emailLogsError = '';
+    try {
+      const res = await getNotificationEmailLogs({
+        serviceType: logsServiceFilter || undefined,
+        status: logsStatusFilter || undefined,
+        search: logsSearch || undefined,
+        page: targetPage,
+        pageSize: logsPageSize
+      });
+      emailLogs = res.items ?? [];
+      logsPage = res.page ?? targetPage;
+      logsTotalCount = res.totalCount ?? 0;
+      logsTotalPages = res.totalPages ?? 0;
+    } catch (err: any) {
+      emailLogsError = err?.detail || err?.message || 'Failed to load system notification email logs.';
+    } finally {
+      loadingEmailLogs = false;
+    }
+  }
+
+  function switchView(view: 'mailbox' | 'system_logs') {
+    activeView = view;
+    if (view === 'system_logs' && isMasterAccountant) {
+      loadEmailLogs(1);
+    }
+  }
+
+  function formatServiceLabel(serviceType: string): string {
+    const norm = (serviceType || '').toLowerCase();
+    if (norm.includes('visa')) return 'Visa';
+    if (norm.includes('vfs')) return 'VFS';
+    if (norm.includes('flight')) return 'Flight';
+    if (norm.includes('hotel')) return 'Hotel';
+    if (norm.includes('holiday')) return 'Holiday';
+    if (norm.includes('transport')) return 'Transport';
+    if (norm.includes('other')) return 'Other Service';
+    if (norm.includes('receipt')) return 'Receipt';
+    if (norm.includes('lead')) return 'Lead Reminder';
+    return serviceType || '—';
+  }
+
+  function statusBadgeClasses(status: string): string {
+    const s = (status || '').toLowerCase();
+    if (s === 'sent') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+    if (s === 'failed') return 'bg-destructive/15 text-destructive border-destructive/30';
+    if (s === 'skipped') return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30';
+    return 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30';
+  }
 
   // Account & Onboarding State
   let loadingAccount = $state(true);
@@ -666,8 +735,29 @@
 </script>
 
 <PageHeader title="Email" description="Private accounts mailbox — send, receive, star, and manage drafts.">
-  {#if accountStatus?.isConnected}
-    <div class="flex flex-wrap items-center gap-2">
+  <div class="flex flex-wrap items-center gap-2">
+    {#if isMasterAccountant}
+      <div class="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+        <button
+          type="button"
+          onclick={() => switchView('mailbox')}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer {activeView === 'mailbox' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
+        >
+          <Mail class="h-3.5 w-3.5" />
+          <span>Mailbox</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => switchView('system_logs')}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer {activeView === 'system_logs' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}"
+        >
+          <ShieldCheck class="h-3.5 w-3.5" />
+          <span>System Email Logs</span>
+        </button>
+      </div>
+    {/if}
+
+    {#if activeView === 'mailbox' && accountStatus?.isConnected}
       {#if (accountStatus.accounts?.length ?? 0) > 1}
         <select
           aria-label="Switch active email account"
@@ -699,8 +789,8 @@
         <LogOut class="h-3.5 w-3.5" />
         <span>Disconnect</span>
       </Button>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </PageHeader>
 
 {#snippet connectionCards()}
@@ -904,7 +994,190 @@
   </div>
 {/if}
 
-{#if loadingAccount}
+{#if isMasterAccountant && activeView === 'system_logs'}
+  <!-- ─── Master Accountant Only: System Notification Email Delivery Logs ─── -->
+  <div class="space-y-4">
+    {#if emailLogsError}
+      <Alert.Root variant="destructive">
+        <AlertCircle class="h-4 w-4" />
+        <Alert.Description class="text-xs">{emailLogsError}</Alert.Description>
+      </Alert.Root>
+    {/if}
+
+    <Card class="py-0 gap-0 overflow-hidden">
+      <div class="p-4 border-b border-border flex flex-wrap items-center justify-between gap-3 bg-card">
+        <div>
+          <h2 class="text-sm font-bold text-foreground">Automated Notification Email Logs</h2>
+          <p class="text-[11px] text-muted-foreground">
+            Master Accountant view — track whether automated booking &amp; status emails (with visa applicant names) were sent, failed, or skipped.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative w-56 sm:w-64">
+            <Search class="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="Doc #, applicant, email..."
+              bind:value={logsSearch}
+              onkeydown={(e) => { if (e.key === 'Enter') loadEmailLogs(1); }}
+              class="h-8 text-xs pl-8"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by delivery status"
+            bind:value={logsStatusFilter}
+            onchange={() => loadEmailLogs(1)}
+            class="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground"
+          >
+            <option value="">All Statuses</option>
+            <option value="Sent">Sent</option>
+            <option value="Failed">Failed</option>
+            <option value="Skipped">Skipped</option>
+            <option value="Pending">Pending</option>
+          </select>
+
+          <select
+            aria-label="Filter by service type"
+            bind:value={logsServiceFilter}
+            onchange={() => loadEmailLogs(1)}
+            class="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground"
+          >
+            <option value="">All Services</option>
+            <option value="visa_application">Visa</option>
+            <option value="vfs_appointment">VFS</option>
+            <option value="flight_booking">Flight</option>
+            <option value="hotel_booking">Hotel</option>
+            <option value="holiday_package">Holiday</option>
+            <option value="transportation">Transport</option>
+            <option value="other_service">Other Service</option>
+            <option value="receipt">Receipt</option>
+            <option value="lead_reminder">Lead Reminder</option>
+          </select>
+
+          <Button variant="outline" size="sm" class="h-8 text-xs gap-1.5" onclick={() => loadEmailLogs(logsPage)} disabled={loadingEmailLogs}>
+            <RefreshCw class="h-3.5 w-3.5 {loadingEmailLogs ? 'animate-spin' : ''}" />
+            <span>Refresh</span>
+          </Button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead class="bg-muted/40 border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th class="text-left font-semibold px-4 py-2.5">Status</th>
+              <th class="text-left font-semibold px-4 py-2.5">Service / Ref</th>
+              <th class="text-left font-semibold px-4 py-2.5">Applicant(s)</th>
+              <th class="text-left font-semibold px-4 py-2.5">Recipient</th>
+              <th class="text-left font-semibold px-4 py-2.5">Subject / Error</th>
+              <th class="text-left font-semibold px-4 py-2.5 whitespace-nowrap">Timestamp</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {#if loadingEmailLogs}
+              <tr>
+                <td colspan="6" class="p-6">
+                  <div class="space-y-2">
+                    {#each Array(5) as _}
+                      <Skeleton class="h-10 w-full" />
+                    {/each}
+                  </div>
+                </td>
+              </tr>
+            {:else if emailLogs.length === 0}
+              <tr>
+                <td colspan="6" class="p-10 text-center text-muted-foreground">
+                  No notification email logs found matching the current filters.
+                </td>
+              </tr>
+            {:else}
+              {#each emailLogs as log (log.id)}
+                <tr class="hover:bg-muted/30 transition-colors align-top">
+                  <td class="px-4 py-3 whitespace-nowrap">
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border {statusBadgeClasses(log.status)}">
+                      {log.status}
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 whitespace-nowrap">
+                    <div class="font-semibold text-foreground">{formatServiceLabel(log.serviceType)}</div>
+                    <div class="text-[11px] text-muted-foreground font-mono">
+                      {log.documentNumber || `#${log.serviceId}`}
+                    </div>
+                    <div class="text-[10px] text-muted-foreground capitalize mt-0.5">
+                      Event: {log.triggerEvent.replace(/_/g, ' ')}
+                    </div>
+                  </td>
+                  <td class="px-4 py-3 max-w-[200px]">
+                    <span class="text-foreground font-medium break-words">
+                      {log.applicantNames || '—'}
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 max-w-[220px]">
+                    <div class="flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-[10px] font-semibold">
+                        {log.recipientType}
+                      </span>
+                      {#if log.recipientName}
+                        <span class="font-medium text-foreground truncate">{log.recipientName}</span>
+                      {/if}
+                    </div>
+                    <div class="text-[11px] text-muted-foreground truncate mt-0.5">
+                      {log.recipientEmail || 'No email on record'}
+                    </div>
+                  </td>
+                  <td class="px-4 py-3 max-w-[280px]">
+                    <div class="text-foreground break-words">{log.subject}</div>
+                    {#if log.errorMessage}
+                      <div class="text-[11px] mt-1 px-2 py-1 rounded bg-destructive/10 text-destructive border border-destructive/20 break-words">
+                        {log.errorMessage}
+                      </div>
+                    {/if}
+                  </td>
+                  <td class="px-4 py-3 whitespace-nowrap text-[11px] text-muted-foreground">
+                    {#if log.sentAt}
+                      <div class="text-foreground font-medium">{formatDateTime(log.sentAt)}</div>
+                      <div class="text-[10px]">Sent</div>
+                    {:else}
+                      <div>{formatDateTime(log.createdAt)}</div>
+                      <div class="text-[10px]">Logged</div>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            {/if}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="px-4 py-2.5 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground bg-muted/10">
+        <span>
+          Page {logsPage}{logsTotalPages > 0 ? ` of ${logsTotalPages}` : ''} · {logsTotalCount} record{logsTotalCount === 1 ? '' : 's'}
+        </span>
+        <div class="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon"
+            class="h-7 w-7"
+            disabled={logsPage <= 1 || loadingEmailLogs}
+            onclick={() => loadEmailLogs(logsPage - 1)}
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            class="h-7 w-7"
+            disabled={logsPage >= logsTotalPages || loadingEmailLogs}
+            onclick={() => loadEmailLogs(logsPage + 1)}
+          >
+            <ChevronRight class="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
+    </Card>
+  </div>
+{:else if loadingAccount}
   <Card class="p-6 space-y-4">
     <Skeleton class="h-8 w-48" />
     <Skeleton class="h-40 w-full" />
