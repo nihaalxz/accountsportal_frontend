@@ -381,3 +381,24 @@ export async function finalizeVisaRejection(
 		}
 	);
 }
+
+// Mark Operator Work Complete manually after first supplier payment approval (Operations tab)
+export async function completeOperatorVisaWork(
+	id: number | string,
+	signal?: AbortSignal
+): Promise<{
+	success: boolean;
+	visaId: number;
+	documentNumber?: string | null;
+	processingStatus: string;
+	approvedInitialFee: number;
+	message?: string | null;
+}> {
+	return apiFetch(
+		`/api/sales-entries/visa/${encodeURIComponent(String(id))}/operator-complete`,
+		{
+			method: 'POST',
+			signal
+		}
+	);
+}

@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { hasRole } from '$lib/stores/auth';
-	import { setPendingApprovalsCount } from '$lib/stores/nav-badges';
+	import { setPendingApprovalsCount, scheduleNavBadgesRefresh } from '$lib/stores/nav-badges';
 
 	import { apiFetch } from '$lib/api/api-client';
 	import { Button } from '$lib/components/ui/button';
@@ -204,9 +204,19 @@
 	let categoriesList = $state<any[]>([]);
 	let cashAccountsList = $state<any[]>([]);
 	let bankAccountsList = $state<any[]>([]);
+	let lookupsLoaded = $state(false);
 	let activeTab = $state<string>('all');
 	let processingId = $state<string | number | null>(null);
 	let processingAction = $state<'approve' | 'reject' | null>(null);
+	let displayLimit = $state(30);
+
+	const staffUsersById = $derived.by(() => new Map(staffUsers.map((u: any) => [Number(u.id), u])));
+	const headsById = $derived.by(() => new Map(headsList.map((h: any) => [Number(h.id), h])));
+	const agentsById = $derived.by(() => new Map(agentsList.map((a: any) => [Number(a.id), a])));
+	const suppliersById = $derived.by(() => new Map(suppliersList.map((s: any) => [Number(s.id), s])));
+	const categoriesById = $derived.by(() => new Map(categoriesList.map((c: any) => [Number(c.id), c])));
+	const cashAccountsById = $derived.by(() => new Map(cashAccountsList.map((a: any) => [Number(a.id), a])));
+	const bankAccountsById = $derived.by(() => new Map(bankAccountsList.map((b: any) => [Number(b.id), b])));
 
 	// Synchronize activeTab with URL ?tab= query parameter
 	$effect(() => {
@@ -218,6 +228,7 @@
 
 	function switchTab(tab: string) {
 		activeTab = tab;
+		displayLimit = 30;
 		const url = new URL($page.url);
 		if (tab === 'all') {
 			url.searchParams.delete('tab');
@@ -242,6 +253,21 @@
 	let startDate = $state<string>('');
 	let endDate = $state<string>('');
 	let searchQuery = $state<string>('');
+	let debouncedSearchQuery = $state<string>('');
+
+	$effect(() => {
+		const q = searchQuery;
+		if (!q.trim()) {
+			debouncedSearchQuery = '';
+			displayLimit = 30;
+			return;
+		}
+		const handle = setTimeout(() => {
+			debouncedSearchQuery = q;
+			displayLimit = 30;
+		}, 200);
+		return () => clearTimeout(handle);
+	});
 
 	// Selection State
 	let selectedKeys = $state<string[]>([]);
@@ -295,12 +321,14 @@
 			startDate = ranges.thisMonth.startDate;
 			endDate = ranges.thisMonth.endDate;
 		}
+		displayLimit = 30;
 		loadAllPending();
 	}
 
 	function handleStatusFilterChange(newStatus: StatusScope) {
 		const wasTodayScope = statusFilter === 'approved_today' || statusFilter === 'rejected_today';
 		statusFilter = newStatus;
+		displayLimit = 30;
 		if (newStatus === 'approved_today' || newStatus === 'rejected_today') {
 			datePreset = 'today';
 			const today = getTodayDateString();
@@ -328,6 +356,8 @@
 		startDate = '';
 		endDate = '';
 		searchQuery = '';
+		debouncedSearchQuery = '';
+		displayLimit = 30;
 		loadAllPending();
 	}
 
@@ -338,7 +368,7 @@
 		const numericId = Number(id);
 
 		if (rType === 'agent') {
-			const ag = agentsList.find((a: any) => Number(a.id) === numericId);
+			const ag = agentsById.get(numericId);
 			if (ag) {
 				const name = ag.agencyName || ag.name || ag.fullName || `${ag.firstName || ''} ${ag.lastName || ''}`.trim();
 				if (name) return name;
@@ -347,7 +377,7 @@
 		}
 
 		if (rType === 'head') {
-			const hd = headsList.find((h: any) => Number(h.id) === numericId);
+			const hd = headsById.get(numericId);
 			if (hd) {
 				const name = hd.fullName || hd.headName || hd.name || `${hd.firstName || ''} ${hd.lastName || ''}`.trim();
 				if (name) return name;
@@ -363,27 +393,27 @@
 			return `${item?.supplierName || 'Walk-in Supplier'} (Walk-in)`;
 		}
 		if (!id) return item?.supplierName || 'Walk-in Supplier';
-		const s = suppliersList.find((sup: any) => Number(sup.id) === Number(id));
+		const s = suppliersById.get(Number(id));
 		if (s) return `${s.name} (${s.code})`;
 		return item?.supplierName || `Supplier #${id}`;
 	}
 
 	function getCategoryLabel(categoryId: number): string {
-		const cat = categoriesList.find((c) => Number(c.id) === Number(categoryId));
+		const cat = categoriesById.get(Number(categoryId));
 		if (cat) return `${cat.name} (${cat.category})`;
 		return `Category #${categoryId}`;
 	}
 
 	function getCashAccountLabel(accId: number | null): string {
 		if (!accId) return '';
-		const acc = cashAccountsList.find((a) => Number(a.id) === Number(accId));
+		const acc = cashAccountsById.get(Number(accId));
 		if (acc) return `${acc.name}`;
 		return `Cash Account #${accId}`;
 	}
 
 	function getBankAccountLabel(bankId: number | null): string {
 		if (!bankId) return '';
-		const b = bankAccountsList.find((x) => Number(x.id) === Number(bankId));
+		const b = bankAccountsById.get(Number(bankId));
 		if (b) return `${b.bankName}${b.accountNumber ? ` (${b.accountNumber})` : ''}`;
 		return `Bank Account #${bankId}`;
 	}
@@ -401,6 +431,26 @@
 		return method || 'Cash / Bank Account';
 	}
 
+	async function loadStaticLookups(force = false) {
+		if (lookupsLoaded && !force) return;
+		const [suppliersRes, staffRes, agentsRes, headersRes, cashRes, banksRes] = await Promise.all([
+			apiFetch<any[]>('api/supplier').catch(() => []),
+			fetchAccountsStaff().catch(() => []),
+			apiFetch<any>('api/agent').catch(() => null),
+			getExpenseHeaders().catch(() => []),
+			getAccounts().catch(() => []),
+			getBanks().catch(() => [])
+		]);
+
+		suppliersList = Array.isArray(suppliersRes) ? suppliersRes : (suppliersRes as any)?.items || [];
+		staffUsers = staffRes || [];
+		if (agentsRes) agentsList = Array.isArray(agentsRes) ? agentsRes : (agentsRes.items || []);
+		categoriesList = headersRes || [];
+		cashAccountsList = cashRes || [];
+		bankAccountsList = banksRes || [];
+		lookupsLoaded = true;
+	}
+
 	async function loadAllPending() {
 		loading = true;
 		selectedKeys = [];
@@ -412,6 +462,7 @@
 			let prStatus = 'pending';
 			let srStatus = 'pending';
 			let spStatus = 'Pending';
+			let salStatus: string | undefined = 'PendingAccount,Pending';
 
 			if (statusFilter === 'approved_today' || statusFilter === 'approved_all') {
 				paStatus = 'approved';
@@ -421,6 +472,7 @@
 				prStatus = 'approved';
 				srStatus = 'approved';
 				spStatus = 'Approved';
+				salStatus = 'Paid';
 			} else if (statusFilter === 'rejected_today' || statusFilter === 'rejected_all') {
 				paStatus = 'rejected';
 				expStatus = 'rejected';
@@ -429,6 +481,7 @@
 				prStatus = 'rejected';
 				srStatus = 'rejected';
 				spStatus = 'Rejected';
+				salStatus = 'Cancelled';
 			} else if (statusFilter === 'all') {
 				paStatus = 'all';
 				expStatus = 'all';
@@ -437,7 +490,18 @@
 				prStatus = 'all';
 				srStatus = 'all';
 				spStatus = 'all';
+				salStatus = undefined;
 			}
+
+			const isTodayScope = statusFilter === 'approved_today' || statusFilter === 'rejected_today';
+			const queryStart = startDate || (isTodayScope ? getTodayDateString() : '');
+			const queryEnd = endDate || (isTodayScope ? getTodayDateString() : '');
+			const historyLimit = statusFilter === 'pending' ? undefined : 250;
+
+			const commonParams: Record<string, string | number | boolean> = {};
+			if (queryStart) commonParams.startDate = queryStart;
+			if (queryEnd) commonParams.endDate = queryEnd;
+			if (historyLimit) commonParams.pageSize = historyLimit;
 
 			const [
 				approvalsRes,
@@ -447,34 +511,51 @@
 				purchaseReturnsRes,
 				salesReturnsRes,
 				supplierPaymentsRes,
-				salaryPaymentsRes,
-				suppliersRes,
-				staffRes,
-				headsRes,
-				agentsRes,
-				headersRes,
-				cashRes,
-				banksRes
+				salaryPaymentsRes
 			] = await Promise.all([
-				apiFetch<PendingApprovalItem[]>(`api/pending-approvals?status=${paStatus}`).catch(() => []),
-				apiFetch<PendingExpenseItem[]>('api/Expenses').catch(() => []),
-				apiFetch<PendingTransactionItem[]>(`api/Transaction?status=${txnStatus}&pageSize=1000`).catch(() => []),
-				apiFetch<PendingJournalItem[]>('api/JournalEntries').catch(() => []),
-				apiFetch<any[]>(`api/purchase-returns?status=${prStatus}`).catch(() => []),
-				apiFetch<any[]>(`api/sales-returns?status=${srStatus}`).catch(() => []),
-				apiFetch<PendingSupplierSettlementItem[]>('api/supplier-payments', { params: { status: spStatus } }).catch(() => []),
-				getSalaryPayments().catch(() => [] as SalaryPayment[]),
-				apiFetch<any[]>('api/supplier').catch(() => []),
-				fetchAccountsStaff().catch(() => []),
-				apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null),
-				apiFetch<any>('api/agent').catch(() => null),
-				getExpenseHeaders().catch(() => []),
-				getAccounts().catch(() => []),
-				getBanks().catch(() => [])
+				apiFetch<PendingApprovalItem[]>('api/pending-approvals', {
+					params: { status: paStatus, ...commonParams }
+				}).catch(() => []),
+				apiFetch<PendingExpenseItem[]>('api/Expenses', {
+					params: { status: expStatus, ...commonParams }
+				}).catch(() => []),
+				apiFetch<PendingTransactionItem[]>('api/Transaction', {
+					params: {
+						status: txnStatus,
+						treasuryOnly: true,
+						pageSize: statusFilter === 'pending' ? 500 : 250,
+						...(queryStart ? { startDate: queryStart } : {}),
+						...(queryEnd ? { endDate: queryEnd } : {})
+					}
+				}).catch(() => []),
+				apiFetch<PendingJournalItem[]>('api/JournalEntries', {
+					params: { status: jrnStatus, ...commonParams }
+				}).catch(() => []),
+				apiFetch<any[]>('api/purchase-returns', {
+					params: { status: prStatus, ...commonParams }
+				}).catch(() => []),
+				apiFetch<any[]>('api/sales-returns', {
+					params: { status: srStatus, ...commonParams }
+				}).catch(() => []),
+				apiFetch<PendingSupplierSettlementItem[]>('api/supplier-payments', {
+					params: { status: spStatus, treasuryOnly: true, ...commonParams }
+				}).catch(() => []),
+				getSalaryPayments(
+					salStatus,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					queryStart || undefined,
+					queryEnd || undefined,
+					undefined,
+					historyLimit
+				).catch(() => [] as SalaryPayment[]),
+				loadStaticLookups(false)
 			]);
 
 			pendingApprovals = approvalsRes || [];
-			
+
 			pendingExpenses = (expensesRes || []).filter((e) => {
 				const st = (e.status || '').toLowerCase();
 				if (expStatus === 'pending') return st === 'pendingapproval';
@@ -541,15 +622,8 @@
 				return true;
 			});
 
-			suppliersList = Array.isArray(suppliersRes) ? suppliersRes : (suppliersRes as any)?.items || [];
-			staffUsers = staffRes || [];
-			if (headsRes && headsRes.items) headsList = headsRes.items;
-			if (agentsRes) agentsList = Array.isArray(agentsRes) ? agentsRes : (agentsRes.items || []);
-			categoriesList = headersRes || [];
-			cashAccountsList = cashRes || [];
-			bankAccountsList = banksRes || [];
 			if (statusFilter === 'pending' && datePreset === 'all' && !startDate && !endDate && !searchQuery.trim()) {
-				setPendingApprovalsCount(counts().total);
+				setPendingApprovalsCount(counts.total);
 			}
 		} catch (err: any) {
 			addToast(err.message || 'Failed to load requests.', 'error');
@@ -561,7 +635,7 @@
 	function isMasterAccountantUserId(userId: number | null | undefined): boolean {
 		if (!userId) return false;
 		if (staffUsers.length === 0) return true;
-		const u = staffUsers.find((user) => Number(user.id) === Number(userId));
+		const u = staffUsersById.get(Number(userId));
 		if (!u) return false;
 		const role = (u.role || u.userType || '').toLowerCase().trim();
 		return role === 'master_accountant' || role === 'master accountant';
@@ -589,16 +663,16 @@
 			return directName;
 		}
 		if (!userId) return 'System User';
-		const u = staffUsers.find((user) => Number(user.id) === Number(userId));
+		const u = staffUsersById.get(Number(userId));
 		if (u && (u.name || u.displayName)) {
 			return u.name || u.displayName;
 		}
 		return `Staff #${userId}`;
 	}
 
-	function parsePayload(item: PendingApprovalItem): Record<string, any> {
+	function normalizePayloadObject(payloadJson: string): Record<string, any> {
 		try {
-			const raw = JSON.parse(item.payloadJson);
+			const raw = JSON.parse(payloadJson);
 			if (!raw || typeof raw !== 'object') return {};
 			const normalized: Record<string, any> = { ...raw };
 			for (const key of Object.keys(raw)) {
@@ -617,50 +691,75 @@
 		}
 	}
 
-	function isWithinDateRange(dateStr: string | null | undefined): boolean {
+	const parsedApprovalPayloads = $derived.by(() => {
+		const map = new Map<number, Record<string, any>>();
+		for (const item of pendingApprovals) {
+			map.set(item.id, normalizePayloadObject(item.payloadJson));
+		}
+		return map;
+	});
+
+	function parsePayload(item: PendingApprovalItem): Record<string, any> {
+		return parsedApprovalPayloads.get(item.id) ?? normalizePayloadObject(item.payloadJson);
+	}
+
+	const BAHRAIN_OFFSET_MS = 3 * 60 * 60 * 1000;
+	function fastBahrainDateStr(d: Date): string {
+		return new Date(d.getTime() + BAHRAIN_OFFSET_MS).toISOString().slice(0, 10);
+	}
+
+	function isWithinDateRange(dateStr: string | null | undefined, todayStr?: string): boolean {
 		if (!dateStr) return true;
 		const d = new Date(dateStr);
 		if (isNaN(d.getTime())) return true;
-		const dateOnly = getBahrainDateString(d);
+		const dateOnly = fastBahrainDateStr(d);
 
 		if (statusFilter === 'approved_today' || statusFilter === 'rejected_today') {
-			const today = getTodayDateString();
-			return dateOnly === today;
+			return dateOnly === (todayStr ?? getTodayDateString());
 		}
 
-		if (startDate && dateOnly && dateOnly < startDate) return false;
-		if (endDate && dateOnly && dateOnly > endDate) return false;
+		if (startDate && dateOnly < startDate) return false;
+		if (endDate && dateOnly > endDate) return false;
 		return true;
 	}
 
-	function matchesSearch(text: string | null | undefined): boolean {
-		if (!searchQuery.trim()) return true;
+	function matchesNormalizedSearch(text: string | null | undefined, needle: string): boolean {
+		if (!needle) return true;
 		if (!text) return false;
-		return text.toLowerCase().includes(searchQuery.toLowerCase().trim());
+		return text.toLowerCase().includes(needle);
 	}
 
-	// Filtered items derivations
-	const filteredApprovals = $derived(() => {
+	// Filtered items derivations (memoized via $derived.by)
+	const filteredApprovals = $derived.by(() => {
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingApprovals.filter((p) => {
 			const dt = p.reviewedAt || p.submittedAt;
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const payload = parsePayload(p);
 				const party = payload.name || payload.agencyName || payload.bankName || payload.firstName || '';
-				const match = matchesSearch(p.entityType) || matchesSearch(p.submittedByName) || matchesSearch(p.reviewedByName) || matchesSearch(party) || matchesSearch(String(p.id));
+				const match =
+					matchesNormalizedSearch(p.entityType, needle) ||
+					matchesNormalizedSearch(p.submittedByName, needle) ||
+					matchesNormalizedSearch(p.reviewedByName, needle) ||
+					matchesNormalizedSearch(party, needle) ||
+					matchesNormalizedSearch(String(p.id), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredExpenses = $derived(() => {
+	const filteredExpenses = $derived.by(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingExpenses.filter((e) => {
 			// Exclude contra-transfer expenses — these are treasury movements and
 			// should only appear in the "Treasury Txns" tab, not "Payment Vouchers".
-			const cat = categoriesList.find((c: any) => Number(c.id) === Number(e.expenseCategoryId));
+			const cat = categoriesById.get(Number(e.expenseCategoryId));
 			if (cat && (cat.category === 'Contra' || cat.name === 'Internal Contra Transfer')) return false;
 			// Exclude salary payout expenses — they appear in the dedicated "Salary Payouts" section.
 			if (e.correlationId && e.correlationId.startsWith('SalaryPayout_')) return false;
@@ -671,21 +770,28 @@
 				: useApprovedDate
 					? (e.approvedAt || e.createdAt || e.expenseDate)
 					: (e.expenseDate || e.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const catLabel = getCategoryLabel(e.expenseCategoryId);
 				const user = getUserLabel(e.createdBy);
-				const match = matchesSearch(e.expenseNumber) || matchesSearch(e.description) || matchesSearch(e.notes) || matchesSearch(catLabel) || matchesSearch(user) || matchesSearch(String(e.amount));
+				const match =
+					matchesNormalizedSearch(e.expenseNumber, needle) ||
+					matchesNormalizedSearch(e.description, needle) ||
+					matchesNormalizedSearch(e.notes, needle) ||
+					matchesNormalizedSearch(catLabel, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(String(e.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-
-	const filteredTransactions = $derived(() => {
+	const filteredTransactions = $derived.by(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingTransactions.filter((t) => {
 			const txType = (t.transactionType || '').toLowerCase();
 			const refType = (t.referenceType || '').toLowerCase();
@@ -701,72 +807,98 @@
 				: useApprovedDate
 					? (t.approvedAt || t.createdAt)
 					: t.createdAt;
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const user = getUserLabel(t.createdBy, t.createdByName);
 				const src = t.sourceAccountName || t.sourceBankName || '';
 				const dest = t.destinationAccountName || t.destinationBankName || t.destinationParty?.name || '';
 				const match =
-					matchesSearch(String(t.id)) ||
-					matchesSearch(t.transactionType) ||
-					matchesSearch(t.description) ||
-					matchesSearch(t.paymentMethod) ||
-					matchesSearch(user) ||
-					matchesSearch(src) ||
-					matchesSearch(dest) ||
-					matchesSearch(String(t.amount));
+					matchesNormalizedSearch(String(t.id), needle) ||
+					matchesNormalizedSearch(t.transactionType, needle) ||
+					matchesNormalizedSearch(t.description, needle) ||
+					matchesNormalizedSearch(t.paymentMethod, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(src, needle) ||
+					matchesNormalizedSearch(dest, needle) ||
+					matchesNormalizedSearch(String(t.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredJournals = $derived(() => {
+	const filteredJournals = $derived.by(() => {
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingJournals.filter((j) => {
 			const dt = useRejectedDate ? (j.approvedAt || j.updatedAt || j.createdAt) : (j.approvedAt || j.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
-				const match = matchesSearch(j.journalNumber) || matchesSearch(j.debitPartyName) || matchesSearch(j.creditPartyName) || matchesSearch(j.note) || matchesSearch(j.createdByName) || matchesSearch(String(j.amount));
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
+				const match =
+					matchesNormalizedSearch(j.journalNumber, needle) ||
+					matchesNormalizedSearch(j.debitPartyName, needle) ||
+					matchesNormalizedSearch(j.creditPartyName, needle) ||
+					matchesNormalizedSearch(j.note, needle) ||
+					matchesNormalizedSearch(j.createdByName, needle) ||
+					matchesNormalizedSearch(String(j.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredPurchaseReturns = $derived(() => {
+	const filteredPurchaseReturns = $derived.by(() => {
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingPurchaseReturns.filter((pr) => {
 			const dt = useRejectedDate ? (pr.rejectedAt || pr.requestedAt || pr.createdAt) : (pr.approvedAt || pr.requestedAt || pr.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const sup = getSupplierLabel(pr.supplierId);
 				const user = getUserLabel(pr.requestedByUserId, pr.creatorName || pr.requestedByName);
-				const match = matchesSearch(String(pr.id)) || matchesSearch(pr.documentNumber) || matchesSearch(sup) || matchesSearch(pr.reason) || matchesSearch(user) || matchesSearch(String(pr.amount));
+				const match =
+					matchesNormalizedSearch(String(pr.id), needle) ||
+					matchesNormalizedSearch(pr.documentNumber, needle) ||
+					matchesNormalizedSearch(sup, needle) ||
+					matchesNormalizedSearch(pr.reason, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(String(pr.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredSalesReturns = $derived(() => {
+	const filteredSalesReturns = $derived.by(() => {
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingSalesReturns.filter((sr) => {
 			const dt = useRejectedDate ? (sr.rejectedAt || sr.requestedAt || sr.createdAt) : (sr.approvedAt || sr.requestedAt || sr.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const rec = getRecipientLabel(sr.recipientType, sr.recipientId, sr);
 				const user = getUserLabel(sr.requestedByUserId, sr.creatorName || sr.requestedByName);
-				const match = matchesSearch(String(sr.id)) || matchesSearch(sr.documentNumber) || matchesSearch(rec) || matchesSearch(sr.reason) || matchesSearch(user) || matchesSearch(String(sr.amount));
+				const match =
+					matchesNormalizedSearch(String(sr.id), needle) ||
+					matchesNormalizedSearch(sr.documentNumber, needle) ||
+					matchesNormalizedSearch(rec, needle) ||
+					matchesNormalizedSearch(sr.reason, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(String(sr.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredSupplierSettlements = $derived(() => {
+	const filteredSupplierSettlements = $derived.by(() => {
 		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingSupplierSettlements.filter((s) => {
 			if (useApprovedDate && !isMasterAccountantUserId(s.approvedByUserId)) {
 				return false;
@@ -776,48 +908,50 @@
 				: useApprovedDate
 					? (s.approvedAt || s.requestedAt || s.createdAt)
 					: (s.requestedAt || s.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const sup = getSupplierLabel(s.supplierId, s);
 				const user = getUserLabel(s.requestedByUserId || s.createdBy || 0, s.requestedByName);
 				const match =
-					matchesSearch(String(s.id)) ||
-					matchesSearch(s.documentNumber) ||
-					matchesSearch(s.referenceNumber) ||
-					matchesSearch(sup) ||
-					matchesSearch(s.description) ||
-					matchesSearch(user) ||
-					matchesSearch(s.serviceType) ||
-					matchesSearch(s.paymentMethod) ||
-					matchesSearch(String(s.amount));
+					matchesNormalizedSearch(String(s.id), needle) ||
+					matchesNormalizedSearch(s.documentNumber, needle) ||
+					matchesNormalizedSearch(s.referenceNumber, needle) ||
+					matchesNormalizedSearch(sup, needle) ||
+					matchesNormalizedSearch(s.description, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(s.serviceType, needle) ||
+					matchesNormalizedSearch(s.paymentMethod, needle) ||
+					matchesNormalizedSearch(String(s.amount), needle);
 				if (!match) return false;
 			}
 			return true;
 		});
 	});
 
-	const filteredSalaryPayouts = $derived(() => {
+	const filteredSalaryPayouts = $derived.by(() => {
 		const useUpdatedDate =
 			statusFilter === 'approved_today' ||
 			statusFilter === 'approved_all' ||
 			statusFilter === 'rejected_today' ||
 			statusFilter === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
 		return pendingSalaryPayouts.filter((sp) => {
 			const dt = useUpdatedDate
 				? (sp.updatedAt || sp.paymentDate || sp.createdAt)
 				: (sp.paymentDate || sp.createdAt);
-			if (!isWithinDateRange(dt)) return false;
-			if (searchQuery.trim()) {
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
 				const channel = sp.bankAccountName || sp.cashAccountName || sp.paymentMethod || '';
 				const match =
-					matchesSearch(String(sp.id)) ||
-					matchesSearch(sp.employeeName) ||
-					matchesSearch(sp.employeeCode) ||
-					matchesSearch(sp.portalType) ||
-					matchesSearch(sp.transactionReference) ||
-					matchesSearch(channel) ||
-					matchesSearch(sp.remarks) ||
-					matchesSearch(String(sp.netSalary));
+					matchesNormalizedSearch(String(sp.id), needle) ||
+					matchesNormalizedSearch(sp.employeeName, needle) ||
+					matchesNormalizedSearch(sp.employeeCode, needle) ||
+					matchesNormalizedSearch(sp.portalType, needle) ||
+					matchesNormalizedSearch(sp.transactionReference, needle) ||
+					matchesNormalizedSearch(channel, needle) ||
+					matchesNormalizedSearch(sp.remarks, needle) ||
+					matchesNormalizedSearch(String(sp.netSalary), needle);
 				if (!match) return false;
 			}
 			return true;
@@ -825,10 +959,10 @@
 	});
 
 	// Visible keys derivation based on active tab and filtered results
-	const visibleKeys = $derived(() => {
+	const visibleKeys = $derived.by(() => {
 		const keys: string[] = [];
 
-		for (const p of filteredApprovals()) {
+		for (const p of filteredApprovals) {
 			const type = (p.entityType || '').toLowerCase();
 			const isHeader = type === 'payment_header' || type === 'account_category' || type === 'expense_header';
 			const isAgent = type === 'agent';
@@ -842,43 +976,43 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'expenses') {
-			for (const exp of filteredExpenses()) {
+			for (const exp of filteredExpenses) {
 				keys.push(`expense-${exp.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'transactions') {
-			for (const tx of filteredTransactions()) {
+			for (const tx of filteredTransactions) {
 				keys.push(`txn-${tx.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'journals') {
-			for (const j of filteredJournals()) {
+			for (const j of filteredJournals) {
 				keys.push(`journal-${j.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'purchase_returns') {
-			for (const pr of filteredPurchaseReturns()) {
+			for (const pr of filteredPurchaseReturns) {
 				keys.push(`purchase_return-${pr.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'sales_returns') {
-			for (const sr of filteredSalesReturns()) {
+			for (const sr of filteredSalesReturns) {
 				keys.push(`sales_return-${sr.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'supplier_settlements') {
-			for (const sp of filteredSupplierSettlements()) {
+			for (const sp of filteredSupplierSettlements) {
 				keys.push(`supplier_settlement-${sp.id}`);
 			}
 		}
 
 		if (activeTab === 'all' || activeTab === 'salary_payouts') {
-			for (const sal of filteredSalaryPayouts()) {
+			for (const sal of filteredSalaryPayouts) {
 				keys.push(`salary_payout-${sal.id}`);
 			}
 		}
@@ -887,7 +1021,7 @@
 	});
 
 	const isAllSelected = $derived(
-		visibleKeys().length > 0 && visibleKeys().every((k) => selectedKeys.includes(k))
+		visibleKeys.length > 0 && visibleKeys.every((k) => selectedKeys.includes(k))
 	);
 
 	function toggleSelect(key: string) {
@@ -899,7 +1033,7 @@
 	}
 
 	function toggleSelectAll() {
-		const allKeys = visibleKeys();
+		const allKeys = visibleKeys;
 		if (isAllSelected) {
 			selectedKeys = selectedKeys.filter((k) => !allKeys.includes(k));
 		} else {
@@ -909,14 +1043,14 @@
 	}
 
 	// Entity type counts based on filtered items
-	const counts = $derived(() => {
+	const counts = $derived.by(() => {
 		let headersCount = 0;
 		let agentsCount = 0;
 		let suppliersCount = 0;
 		let banksCount = 0;
 		let accountsCount = 0;
 
-		for (const p of filteredApprovals()) {
+		for (const p of filteredApprovals) {
 			const type = (p.entityType || '').toLowerCase();
 			if (type === 'payment_header' || type === 'account_category' || type === 'expense_header') {
 				headersCount++;
@@ -931,15 +1065,15 @@
 			}
 		}
 
-		const expensesCount = filteredExpenses().length;
-		const transactionsCount = filteredTransactions().length;
-		const journalsCount = filteredJournals().length;
-		const purchaseReturnsCount = filteredPurchaseReturns().length;
-		const salesReturnsCount = filteredSalesReturns().length;
-		const supplierSettlementsCount = filteredSupplierSettlements().length;
-		const salaryPayoutsCount = filteredSalaryPayouts().length;
+		const expensesCount = filteredExpenses.length;
+		const transactionsCount = filteredTransactions.length;
+		const journalsCount = filteredJournals.length;
+		const purchaseReturnsCount = filteredPurchaseReturns.length;
+		const salesReturnsCount = filteredSalesReturns.length;
+		const supplierSettlementsCount = filteredSupplierSettlements.length;
+		const salaryPayoutsCount = filteredSalaryPayouts.length;
 		const total =
-			filteredApprovals().length +
+			filteredApprovals.length +
 			expensesCount +
 			transactionsCount +
 			journalsCount +
@@ -949,14 +1083,14 @@
 			salaryPayoutsCount;
 
 		// Calculate total financial amount across pending financial requests
-		const financialTotal = 
-			filteredExpenses().reduce((sum, e) => sum + (e.amount || 0), 0) +
-			filteredTransactions().reduce((sum, t) => sum + (t.amount || 0), 0) +
-			filteredJournals().reduce((sum, j) => sum + (j.amount || 0), 0) +
-			filteredPurchaseReturns().reduce((sum, pr) => sum + (pr.amount || 0), 0) +
-			filteredSalesReturns().reduce((sum, sr) => sum + (sr.amount || 0), 0) +
-			filteredSupplierSettlements().reduce((sum, sp) => sum + (sp.amount || 0), 0) +
-			filteredSalaryPayouts().reduce((sum, sal) => sum + (sal.netSalary || 0), 0);
+		const financialTotal =
+			filteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0) +
+			filteredTransactions.reduce((sum, t) => sum + (t.amount || 0), 0) +
+			filteredJournals.reduce((sum, j) => sum + (j.amount || 0), 0) +
+			filteredPurchaseReturns.reduce((sum, pr) => sum + (pr.amount || 0), 0) +
+			filteredSalesReturns.reduce((sum, sr) => sum + (sr.amount || 0), 0) +
+			filteredSupplierSettlements.reduce((sum, sp) => sum + (sp.amount || 0), 0) +
+			filteredSalaryPayouts.reduce((sum, sal) => sum + (sal.netSalary || 0), 0);
 
 		return {
 			total,
@@ -976,20 +1110,35 @@
 		};
 	});
 
+	const visibleApprovalTabs = $derived.by(() =>
+		activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts'
+	);
+
+	const hasMoreItemsToDisplay = $derived.by(() =>
+		((activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts.length > displayLimit) ||
+		(visibleApprovalTabs && filteredApprovals.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'expenses') && filteredExpenses.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'transactions') && filteredTransactions.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'journals') && filteredJournals.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'supplier_settlements') && filteredSupplierSettlements.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'purchase_returns') && filteredPurchaseReturns.length > displayLimit) ||
+		((activeTab === 'all' || activeTab === 'sales_returns') && filteredSalesReturns.length > displayLimit)
+	);
+
 	const categoryTabs = $derived([
-		{ id: 'all', label: 'All Categories', icon: ListChecks, iconColor: '', count: counts().total, wide: true },
-		{ id: 'salary_payouts', label: 'Salary Payouts', icon: Users, iconColor: 'text-violet-500', count: counts().salaryPayouts, wide: false },
-		{ id: 'expenses', label: 'Payment Vouchers', icon: Wallet, iconColor: 'text-blue-500', count: counts().expenses, wide: false },
-		{ id: 'journals', label: 'Party Transfers', icon: BookOpen, iconColor: 'text-indigo-500', count: counts().journals, wide: false },
-		{ id: 'supplier_settlements', label: 'Supplier Deposits & Settlements', icon: Coins, iconColor: 'text-amber-500', count: counts().supplierSettlements, wide: true },
-		{ id: 'purchase_returns', label: 'Purchase Returns', icon: ArrowDownLeft, iconColor: 'text-orange-500', count: counts().purchaseReturns, wide: false },
-		{ id: 'sales_returns', label: 'Sales Returns', icon: ArrowUpRight, iconColor: 'text-emerald-500', count: counts().salesReturns, wide: false },
-		{ id: 'transactions', label: 'Treasury Txns', icon: Receipt, iconColor: 'text-purple-500', count: counts().transactions, wide: false },
-		{ id: 'headers', label: 'Payment Headers', icon: Layers, iconColor: '', count: counts().headers, wide: false },
-		{ id: 'agents', label: 'Agents', icon: UserCheck, iconColor: '', count: counts().agents, wide: false },
-		{ id: 'suppliers', label: 'Suppliers', icon: Users, iconColor: '', count: counts().suppliers, wide: false },
-		{ id: 'banks', label: 'Banks', icon: Building, iconColor: '', count: counts().banks, wide: false },
-		{ id: 'accounts', label: 'Cash Accounts', icon: Landmark, iconColor: '', count: counts().accounts, wide: false }
+		{ id: 'all', label: 'All Categories', icon: ListChecks, iconColor: '', count: counts.total, wide: true },
+		{ id: 'salary_payouts', label: 'Salary Payouts', icon: Users, iconColor: 'text-violet-500', count: counts.salaryPayouts, wide: false },
+		{ id: 'expenses', label: 'Payment Vouchers', icon: Wallet, iconColor: 'text-blue-500', count: counts.expenses, wide: false },
+		{ id: 'journals', label: 'Party Transfers', icon: BookOpen, iconColor: 'text-indigo-500', count: counts.journals, wide: false },
+		{ id: 'supplier_settlements', label: 'Supplier Deposits & Settlements', icon: Coins, iconColor: 'text-amber-500', count: counts.supplierSettlements, wide: true },
+		{ id: 'purchase_returns', label: 'Purchase Returns', icon: ArrowDownLeft, iconColor: 'text-orange-500', count: counts.purchaseReturns, wide: false },
+		{ id: 'sales_returns', label: 'Sales Returns', icon: ArrowUpRight, iconColor: 'text-emerald-500', count: counts.salesReturns, wide: false },
+		{ id: 'transactions', label: 'Treasury Txns', icon: Receipt, iconColor: 'text-purple-500', count: counts.transactions, wide: false },
+		{ id: 'headers', label: 'Payment Headers', icon: Layers, iconColor: '', count: counts.headers, wide: false },
+		{ id: 'agents', label: 'Agents', icon: UserCheck, iconColor: '', count: counts.agents, wide: false },
+		{ id: 'suppliers', label: 'Suppliers', icon: Users, iconColor: '', count: counts.suppliers, wide: false },
+		{ id: 'banks', label: 'Banks', icon: Building, iconColor: '', count: counts.banks, wide: false },
+		{ id: 'accounts', label: 'Cash Accounts', icon: Landmark, iconColor: '', count: counts.accounts, wide: false }
 	]);
 
 	// CSV Export Handler
@@ -1011,7 +1160,7 @@
 		];
 
 		if (activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts') {
-			for (const p of filteredApprovals()) {
+			for (const p of filteredApprovals) {
 				const type = (p.entityType || '').toLowerCase();
 				const isHeader = type === 'payment_header' || type === 'account_category' || type === 'expense_header';
 				const isAgent = type === 'agent';
@@ -1040,7 +1189,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'salary_payouts') {
-			for (const sal of filteredSalaryPayouts()) {
+			for (const sal of filteredSalaryPayouts) {
 				const ch = sal.bankAccountName || sal.cashAccountName || sal.paymentMethod || 'Unassigned';
 				rows.push([
 					'SALARY PAYOUT',
@@ -1059,7 +1208,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'expenses') {
-			for (const exp of filteredExpenses()) {
+			for (const exp of filteredExpenses) {
 				rows.push([
 					'PAYMENT VOUCHER',
 					exp.expenseNumber,
@@ -1077,7 +1226,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'transactions') {
-			for (const tx of filteredTransactions()) {
+			for (const tx of filteredTransactions) {
 				const isTxContra = (tx.transactionType || '').toLowerCase() === 'contra';
 				const txDest = tx.destinationAccountName || tx.destinationBankName || (tx.destinationAccountId ? getCashAccountLabel(tx.destinationAccountId) : (tx.destinationBankId ? getBankAccountLabel(tx.destinationBankId) : ''));
 				const channelLabel = isTxContra && txDest
@@ -1101,7 +1250,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'journals') {
-			for (const j of filteredJournals()) {
+			for (const j of filteredJournals) {
 				rows.push([
 					'PARTY TRANSFER JOURNAL',
 					j.journalNumber,
@@ -1119,7 +1268,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'purchase_returns') {
-			for (const pr of filteredPurchaseReturns()) {
+			for (const pr of filteredPurchaseReturns) {
 				rows.push([
 					'PURCHASE RETURN',
 					pr.documentNumber || `PR-${pr.id}`,
@@ -1137,7 +1286,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'sales_returns') {
-			for (const sr of filteredSalesReturns()) {
+			for (const sr of filteredSalesReturns) {
 				rows.push([
 					'SALES RETURN',
 					sr.documentNumber || `SR-${sr.id}`,
@@ -1155,7 +1304,7 @@
 		}
 
 		if (activeTab === 'all' || activeTab === 'supplier_settlements') {
-			for (const sp of filteredSupplierSettlements()) {
+			for (const sp of filteredSupplierSettlements) {
 				const st = (sp.serviceType || '').toLowerCase();
 				const isCredit = st.includes('credit');
 				rows.push([
@@ -1205,6 +1354,70 @@
 		}
 	}
 
+	async function afterSingleMutation(key: string, reloadLookups = false) {
+		if (statusFilter === 'pending') {
+			removeKeysLocally([key]);
+			if (reloadLookups) {
+				loadStaticLookups(true).catch(() => {});
+			}
+			scheduleNavBadgesRefresh(500);
+			return;
+		}
+		if (reloadLookups) lookupsLoaded = false;
+		await loadAllPending();
+		scheduleNavBadgesRefresh(500);
+	}
+
+	function removeKeysLocally(keys: string[]) {
+		if (keys.length === 0) return;
+		const keySet = new Set(keys);
+		const removedIds = (prefix: string) => {
+			const set = new Set<number>();
+			for (const k of keys) {
+				if (k.startsWith(prefix)) {
+					set.add(parseInt(k.slice(prefix.length), 10));
+				}
+			}
+			return set;
+		};
+
+		const appIds = removedIds('approval-');
+		if (appIds.size > 0) pendingApprovals = pendingApprovals.filter((x) => !appIds.has(x.id));
+
+		const expIds = removedIds('expense-');
+		if (expIds.size > 0) pendingExpenses = pendingExpenses.filter((x) => !expIds.has(x.id));
+
+		const txnIds = removedIds('txn-');
+		if (txnIds.size > 0) pendingTransactions = pendingTransactions.filter((x) => !txnIds.has(x.id));
+
+		const jrnIds = removedIds('journal-');
+		if (jrnIds.size > 0) pendingJournals = pendingJournals.filter((x) => !jrnIds.has(x.id));
+
+		const prIds = removedIds('purchase_return-');
+		if (prIds.size > 0) pendingPurchaseReturns = pendingPurchaseReturns.filter((x) => !prIds.has(x.id));
+
+		const srIds = removedIds('sales_return-');
+		if (srIds.size > 0) pendingSalesReturns = pendingSalesReturns.filter((x) => !srIds.has(x.id));
+
+		const spIds = removedIds('supplier_settlement-');
+		if (spIds.size > 0) pendingSupplierSettlements = pendingSupplierSettlements.filter((x) => !spIds.has(x.id));
+
+		const salIds = removedIds('salary_payout-');
+		if (salIds.size > 0) pendingSalaryPayouts = pendingSalaryPayouts.filter((x) => !salIds.has(x.id));
+
+		selectedKeys = selectedKeys.filter((k) => !keySet.has(k));
+		if (statusFilter === 'pending' && datePreset === 'all' && !startDate && !endDate && !debouncedSearchQuery.trim()) {
+			setPendingApprovalsCount(counts.total);
+		}
+	}
+
+	async function runInBatches<T>(items: T[], batchSize: number, worker: (item: T) => Promise<void>) {
+		for (let i = 0; i < items.length; i += batchSize) {
+			const chunk = items.slice(i, i + batchSize);
+			await Promise.all(chunk.map((item) => worker(item)));
+		}
+	}
+
 	// Actions for PendingApprovals API items
 	async function approvePendingItem(item: PendingApprovalItem) {
 		processingId = `approval-${item.id}`;
@@ -1212,7 +1425,7 @@
 		try {
 			await apiFetch(`api/pending-approvals/${item.id}/approve`, { method: 'POST' });
 			addToast(`Approved ${item.entityType.replace('_', ' ')} request successfully.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`approval-${item.id}`, true);
 		} catch (err: any) {
 			addToast(err.message || 'Approval failed.', 'error');
 		} finally {
@@ -1282,7 +1495,7 @@
 				try {
 					await apiFetch(`api/pending-approvals/${item.id}/reject`, { method: 'POST' });
 					addToast('Request rejected.', 'success');
-					await loadAllPending();
+					await afterSingleMutation(`approval-${item.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
@@ -1292,7 +1505,7 @@
 				try {
 					await rejectExpense(expense.id, { reason: rejectionReason || 'Rejected by Master Accountant' });
 					addToast(`Payment voucher ${expense.expenseNumber} rejected.`, 'success');
-					await loadAllPending();
+					await afterSingleMutation(`expense-${expense.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Expense rejection failed.', 'error');
 				}
@@ -1305,7 +1518,7 @@
 						body: JSON.stringify({ reason: rejectionReason || 'Rejected by Master Accountant' })
 					});
 					addToast(`Transaction #${txn.id} rejected.`, 'success');
-					await loadAllPending();
+					await afterSingleMutation(`txn-${txn.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Transaction rejection failed.', 'error');
 				}
@@ -1315,7 +1528,7 @@
 				try {
 					await apiFetch(`api/JournalEntries/${journal.id}/reject`, { method: 'POST' });
 					addToast(`Party Transfer Journal ${journal.journalNumber} rejected.`, 'success');
-					await loadAllPending();
+					await afterSingleMutation(`journal-${journal.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Journal rejection failed.', 'error');
 				}
@@ -1325,7 +1538,7 @@
 				try {
 					await rejectPurchaseReturn(item.id, rejectionReason || 'Rejected by Master Accountant');
 					addToast('Purchase Return rejected.', 'success');
-					await loadAllPending();
+					await afterSingleMutation(`purchase_return-${item.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
@@ -1335,7 +1548,7 @@
 				try {
 					await rejectSalesReturn(item.id, rejectionReason || 'Rejected by Accountant');
 					addToast('Sales Return rejected.', 'success');
-					await loadAllPending();
+					await afterSingleMutation(`sales_return-${item.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
@@ -1345,7 +1558,7 @@
 				try {
 					await rejectSupplierPayment(item.id, rejectionReason || 'Rejected by Master Accountant');
 					addToast('Supplier settlement rejected.', 'success');
-					await loadAllPending();
+					await afterSingleMutation(`supplier_settlement-${item.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
@@ -1358,7 +1571,7 @@
 						remarks: rejectionReason || 'Rejected by Master Accountant'
 					});
 					addToast(`Salary payout for ${item.employeeName} rejected.`, 'success');
-					await loadAllPending();
+					await afterSingleMutation(`salary_payout-${item.id}`);
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
@@ -1366,17 +1579,20 @@
 				isBulkProcessing = true;
 				let successCount = 0;
 				let failCount = 0;
+				const succeededKeys: string[] = [];
 
-				for (const key of selectedKeys) {
+				await runInBatches([...selectedKeys], 5, async (key) => {
 					try {
 						if (key.startsWith('approval-')) {
 							const id = parseInt(key.replace('approval-', ''), 10);
 							await apiFetch(`api/pending-approvals/${id}/reject`, { method: 'POST' });
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('expense-')) {
 							const id = parseInt(key.replace('expense-', ''), 10);
 							await rejectExpense(id, { reason: rejectionReason || 'Bulk rejected by Master Accountant' });
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('txn-')) {
 							const id = parseInt(key.replace('txn-', ''), 10);
 							await apiFetch(`api/Transaction/${id}/reject`, {
@@ -1384,22 +1600,27 @@
 								body: JSON.stringify({ reason: rejectionReason || 'Bulk rejected by Master Accountant' })
 							});
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('journal-')) {
 							const id = parseInt(key.replace('journal-', ''), 10);
 							await apiFetch(`api/JournalEntries/${id}/reject`, { method: 'POST' });
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('purchase_return-')) {
 							const id = parseInt(key.replace('purchase_return-', ''), 10);
 							await rejectPurchaseReturn(id, rejectionReason || 'Bulk rejected by Master Accountant');
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('sales_return-')) {
 							const id = parseInt(key.replace('sales_return-', ''), 10);
 							await rejectSalesReturn(id, rejectionReason || 'Bulk rejected by Accountant');
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('supplier_settlement-')) {
 							const id = parseInt(key.replace('supplier_settlement-', ''), 10);
 							await rejectSupplierPayment(id, rejectionReason || 'Bulk rejected by Master Accountant');
 							successCount++;
+							succeededKeys.push(key);
 						} else if (key.startsWith('salary_payout-')) {
 							const id = parseInt(key.replace('salary_payout-', ''), 10);
 							await updateSalaryPaymentStatus(id, {
@@ -1407,11 +1628,12 @@
 								remarks: rejectionReason || 'Bulk rejected by Master Accountant'
 							});
 							successCount++;
+							succeededKeys.push(key);
 						}
-					} catch (err) {
+					} catch {
 						failCount++;
 					}
-				}
+				});
 
 				isBulkProcessing = false;
 				if (successCount > 0) {
@@ -1420,7 +1642,13 @@
 				if (failCount > 0) {
 					addToast(`Failed to reject ${failCount} request${failCount === 1 ? '' : 's'}.`, 'error');
 				}
-				await loadAllPending();
+				if (statusFilter === 'pending') {
+					removeKeysLocally(succeededKeys);
+					scheduleNavBadgesRefresh(500);
+				} else {
+					await loadAllPending();
+					scheduleNavBadgesRefresh(500);
+				}
 			}
 		} finally {
 			isRejectingModal = false;
@@ -1438,7 +1666,7 @@
 		try {
 			await approveExpense(expense.id);
 			addToast(`Payment voucher ${expense.expenseNumber} approved and posted.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`expense-${expense.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Expense approval failed.', 'error');
 		} finally {
@@ -1453,7 +1681,7 @@
 		try {
 			await updateSalaryPaymentStatus(payout.id, { status: 'Paid' });
 			addToast(`Salary payout for ${payout.employeeName} approved and paid.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`salary_payout-${payout.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Salary payout approval failed.', 'error');
 		} finally {
@@ -1469,7 +1697,7 @@
 		try {
 			await apiFetch(`api/Transaction/${txn.id}/approve`, { method: 'POST' });
 			addToast(`Transaction #${txn.id} approved and posted.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`txn-${txn.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Transaction approval failed.', 'error');
 		} finally {
@@ -1491,7 +1719,7 @@
 				}
 			});
 			addToast(`Party Transfer Journal ${journal.journalNumber} approved and posted.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`journal-${journal.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Journal approval failed.', 'error');
 		} finally {
@@ -1506,7 +1734,7 @@
 		try {
 			await approvePurchaseReturn(item.id);
 			addToast('Approved purchase return successfully.', 'success');
-			await loadAllPending();
+			await afterSingleMutation(`purchase_return-${item.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Approval failed.', 'error');
 		} finally {
@@ -1521,7 +1749,7 @@
 		try {
 			await approveSalesReturn(item.id);
 			addToast('Approved sales return successfully.', 'success');
-			await loadAllPending();
+			await afterSingleMutation(`sales_return-${item.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Approval failed.', 'error');
 		} finally {
@@ -1538,7 +1766,7 @@
 			const st = (item.serviceType || '').toLowerCase();
 			const label = st.includes('credit') ? 'Supplier Credit Settlement' : 'Supplier Deposit';
 			addToast(`${label} approved successfully.`, 'success');
-			await loadAllPending();
+			await afterSingleMutation(`supplier_settlement-${item.id}`);
 		} catch (err: any) {
 			addToast(err.message || 'Approval failed.', 'error');
 		} finally {
@@ -1562,22 +1790,28 @@
 		processingAction = 'approve';
 		let successCount = 0;
 		let failCount = 0;
+		const succeededKeys: string[] = [];
+		let approvedEntityRegistration = false;
 
 		try {
-			for (const key of selectedKeys) {
+			await runInBatches([...selectedKeys], 5, async (key) => {
 				try {
 					if (key.startsWith('approval-')) {
 						const id = parseInt(key.replace('approval-', ''), 10);
 						await apiFetch(`api/pending-approvals/${id}/approve`, { method: 'POST' });
 						successCount++;
+						succeededKeys.push(key);
+						approvedEntityRegistration = true;
 					} else if (key.startsWith('expense-')) {
 						const id = parseInt(key.replace('expense-', ''), 10);
 						await approveExpense(id);
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('txn-')) {
 						const id = parseInt(key.replace('txn-', ''), 10);
 						await apiFetch(`api/Transaction/${id}/approve`, { method: 'POST' });
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('journal-')) {
 						const id = parseInt(key.replace('journal-', ''), 10);
 						const journal = pendingJournals.find((j) => j.id === id);
@@ -1589,33 +1823,38 @@
 							}
 						});
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('purchase_return-')) {
 						const id = parseInt(key.replace('purchase_return-', ''), 10);
 						await approvePurchaseReturn(id);
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('sales_return-')) {
 						const id = parseInt(key.replace('sales_return-', ''), 10);
 						await approveSalesReturn(id);
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('supplier_settlement-')) {
 						const id = parseInt(key.replace('supplier_settlement-', ''), 10);
 						const sp = pendingSupplierSettlements.find((s) => s.id === id);
 						await approveSupplierPayment(id, sp?.rowVersion);
 						successCount++;
+						succeededKeys.push(key);
 					} else if (key.startsWith('salary_payout-')) {
 						const id = parseInt(key.replace('salary_payout-', ''), 10);
 						const sal = pendingSalaryPayouts.find((p) => p.id === id);
 						if (sal && sal.status === 'Pending') {
 							await updateSalaryPaymentStatus(id, { status: 'Paid' });
 							successCount++;
+							succeededKeys.push(key);
 						} else {
 							failCount++;
 						}
 					}
-				} catch (err) {
+				} catch {
 					failCount++;
 				}
-			}
+			});
 
 			if (successCount > 0) {
 				addToast(`Bulk approved ${successCount} request${successCount === 1 ? '' : 's'} successfully.`, 'success');
@@ -1623,7 +1862,17 @@
 			if (failCount > 0) {
 				addToast(`Failed to approve ${failCount} request${failCount === 1 ? '' : 's'}.`, 'error');
 			}
-			await loadAllPending();
+			if (statusFilter === 'pending') {
+				removeKeysLocally(succeededKeys);
+				if (approvedEntityRegistration) {
+					loadStaticLookups(true).catch(() => {});
+				}
+				scheduleNavBadgesRefresh(500);
+			} else {
+				if (approvedEntityRegistration) lookupsLoaded = false;
+				await loadAllPending();
+				scheduleNavBadgesRefresh(500);
+			}
 		} finally {
 			isBulkProcessing = false;
 			processingAction = null;
@@ -1670,7 +1919,7 @@
 				size="sm"
 				class="h-8 px-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:border-emerald-500/30 hover:bg-emerald-500/5 transition-all shadow-xs"
 				onclick={exportCurrentToCSV}
-				disabled={loading || counts().total === 0}
+				disabled={loading || counts.total === 0}
 			>
 				<Download class="h-3.5 w-3.5 text-emerald-600" />
 				<span>Export CSV</span>
@@ -1681,7 +1930,7 @@
 				size="sm"
 				class="h-8 px-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold hover:border-blue-500/30 hover:bg-blue-500/5 transition-all shadow-xs"
 				onclick={exportCurrentToPDF}
-				disabled={loading || isExportingPdf || counts().total === 0}
+				disabled={loading || isExportingPdf || counts.total === 0}
 			>
 				<FileText class="h-3.5 w-3.5 text-blue-600" />
 				<span>{isExportingPdf ? 'Exporting...' : 'Export PDF'}</span>
@@ -1731,12 +1980,12 @@
 							{/if}
 							<span>{opt.label}</span>
 						</button>
-						{#if opt.id === 'pending' && statusFilter === 'pending' && counts().total > 0}
+						{#if opt.id === 'pending' && statusFilter === 'pending' && counts.total > 0}
 							<span
-								title="{counts().total} pending request{counts().total === 1 ? '' : 's'}"
+								title="{counts.total} pending request{counts.total === 1 ? '' : 's'}"
 								class="pointer-events-none absolute -top-2 -right-1.5 z-10 h-5 min-w-5 px-1.5 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center shadow-xs ring-2 ring-background"
 							>
-								{counts().total}
+								{counts.total}
 							</span>
 						{/if}
 					</div>
@@ -1865,7 +2114,7 @@
 	</div>
 
 	<!-- Master Checkbox & Quick Selection Counter Bar -->
-	{#if visibleKeys().length > 0 && hasRole('accountant') && statusFilter === 'pending'}
+	{#if visibleKeys.length > 0 && hasRole('accountant') && statusFilter === 'pending'}
 		<div class="flex items-center justify-between gap-3 px-4 py-2.5 bg-muted/40 border border-border/80 rounded-2xl text-xs">
 			<label class="flex items-center gap-2.5 font-semibold cursor-pointer select-none">
 				<input
@@ -1874,12 +2123,12 @@
 					onchange={toggleSelectAll}
 					class="h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
 				/>
-				<span>Select all ({visibleKeys().length} request{visibleKeys().length === 1 ? '' : 's'} in view)</span>
+				<span>Select all ({visibleKeys.length} request{visibleKeys.length === 1 ? '' : 's'} in view)</span>
 			</label>
 
 			<span class="text-muted-foreground font-mono">
 				{#if selectedKeys.length > 0}
-					<span class="font-bold text-foreground">{selectedKeys.length}</span> of {visibleKeys().length} selected
+					<span class="font-bold text-foreground">{selectedKeys.length}</span> of {visibleKeys.length} selected
 				{:else}
 					Select checkboxes to trigger bulk approval or rejection
 				{/if}
@@ -1898,7 +2147,7 @@
 				<p class="text-xs text-muted-foreground">Aggregating cross-department records and financial ledgers</p>
 			</div>
 		</div>
-	{:else if counts().total === 0}
+	{:else if counts.total === 0}
 		<div class="flex flex-col items-center justify-center p-16 space-y-4 bg-card rounded-3xl border border-border shadow-xs text-center">
 			<div class="w-16 h-16 rounded-3xl bg-muted/60 text-muted-foreground/50 flex items-center justify-center">
 				<ListChecks class="h-8 w-8" />
@@ -1934,7 +2183,7 @@
 				</Button>
 			{/if}
 		</div>
-	{:else if visibleKeys().length === 0}
+	{:else if visibleKeys.length === 0}
 		<div class="flex flex-col items-center justify-center p-16 space-y-4 bg-card rounded-3xl border border-border shadow-xs text-center">
 			<div class="w-16 h-16 rounded-3xl bg-muted/60 text-muted-foreground/50 flex items-center justify-center">
 				<ListChecks class="h-8 w-8" />
@@ -1957,13 +2206,13 @@
 	{:else}
 		<div class="space-y-2.5">
 			<!-- 0. Dedicated Section: Salary Payouts (HR -> Accountant Account Assignment -> Master Approval) -->
-			{#if (activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts().length > 0}
+			{#if (activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts.length > 0}
 				<div class="space-y-2">
 					<div class="flex items-center justify-between px-1">
 						<div class="flex items-center gap-2">
 							<Users class="h-4 w-4 text-violet-600" />
 							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-								Salary Payouts Queue ({filteredSalaryPayouts().length})
+								Salary Payouts Queue ({filteredSalaryPayouts.length})
 							</h2>
 						</div>
 						<a
@@ -1974,7 +2223,7 @@
 						</a>
 					</div>
 
-					{#each filteredSalaryPayouts() as payout (payout.id)}
+					{#each filteredSalaryPayouts.slice(0, displayLimit) as payout (payout.id)}
 						{@const itemKey = `salary_payout-${payout.id}`}
 						{@const isSelected = selectedKeys.includes(itemKey)}
 						{@const needsAccount = payout.status === 'PendingAccount'}
@@ -2105,7 +2354,7 @@
 
 			<!-- 1. Pending Entity Registrations & Headers -->
 			{#if activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts'}
-				{#each filteredApprovals() as item (item.id)}
+				{#each filteredApprovals.slice(0, displayLimit) as item (item.id)}
 					{@const type = (item.entityType || '').toLowerCase()}
 					{@const isHeader = type === 'payment_header' || type === 'account_category' || type === 'expense_header'}
 					{@const isAgent = type === 'agent'}
@@ -2302,7 +2551,7 @@
 
 			<!-- 2. Pending Payment Vouchers (Expenses) -->
 			{#if activeTab === 'all' || activeTab === 'expenses'}
-				{#each filteredExpenses() as expense (expense.id)}
+				{#each filteredExpenses.slice(0, displayLimit) as expense (expense.id)}
 					{@const itemKey = `expense-${expense.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					
@@ -2415,7 +2664,7 @@
 
 			<!-- 3. Pending Financial Transactions -->
 			{#if activeTab === 'all' || activeTab === 'transactions'}
-				{#each filteredTransactions() as txn (txn.id)}
+				{#each filteredTransactions.slice(0, displayLimit) as txn (txn.id)}
 					{@const itemKey = `txn-${txn.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					{@const isContra = (txn.transactionType || '').toLowerCase() === 'contra'}
@@ -2537,7 +2786,7 @@
 
 			<!-- 4. Pending Party Transfer Journals -->
 			{#if activeTab === 'all' || activeTab === 'journals'}
-				{#each filteredJournals() as journal (journal.id)}
+				{#each filteredJournals.slice(0, displayLimit) as journal (journal.id)}
 					{@const itemKey = `journal-${journal.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -2662,7 +2911,7 @@
 
 			<!-- 4b. Pending Supplier Deposits & Credit Settlements (Treasury Only) -->
 			{#if activeTab === 'all' || activeTab === 'supplier_settlements'}
-				{#each filteredSupplierSettlements() as item (item.id)}
+				{#each filteredSupplierSettlements.slice(0, displayLimit) as item (item.id)}
 					{@const itemKey = `supplier_settlement-${item.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					{@const st = (item.serviceType || '').toLowerCase()}
@@ -2796,7 +3045,7 @@
 
 			<!-- 5. Pending Purchase Returns -->
 			{#if activeTab === 'all' || activeTab === 'purchase_returns'}
-				{#each filteredPurchaseReturns() as pr (pr.id)}
+				{#each filteredPurchaseReturns.slice(0, displayLimit) as pr (pr.id)}
 					{@const itemKey = `purchase_return-${pr.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -2909,7 +3158,7 @@
 
 			<!-- 6. Pending Sales Returns -->
 			{#if activeTab === 'all' || activeTab === 'sales_returns'}
-				{#each filteredSalesReturns() as sr (sr.id)}
+				{#each filteredSalesReturns.slice(0, displayLimit) as sr (sr.id)}
 					{@const itemKey = `sales_return-${sr.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -3011,13 +3260,26 @@
 										<span>Approving...</span>
 									{:else}
 										<Check class="h-3.5 w-3.5 mr-1.5" />
-										<span>Approve & Post</span>
-									{/if}
-								</Button>
-							</div>
-						{/if}
+									<span>Approve & Post</span>
+							{/if}
+						</Button>
 					</div>
-				{/each}
+				{/if}
+			</div>
+		{/each}
+	{/if}
+
+			{#if hasMoreItemsToDisplay}
+				<div class="flex justify-center pt-2">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => (displayLimit += 30)}
+						class="h-9 px-5 rounded-xl text-xs font-semibold cursor-pointer shadow-xs"
+					>
+						Show More (+30 per section)
+					</Button>
+				</div>
 			{/if}
 		</div>
 	{/if}

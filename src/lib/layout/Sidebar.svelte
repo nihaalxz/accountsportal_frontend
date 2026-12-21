@@ -4,7 +4,7 @@
 	import { goto, afterNavigate } from '$app/navigation';
 	import { currentUser, logout, hasRole } from '$lib/stores/auth';
 	import { filteredNavigation } from '$lib/stores/navigation';
-	import { navBadges, refreshNavBadges } from '$lib/stores/nav-badges';
+	import { navBadges, refreshNavBadges, scheduleNavBadgesRefresh } from '$lib/stores/nav-badges';
 	import { notificationDispatcher } from '$lib/realtime/notification-dispatcher';
 	import { ChevronDown, ChevronRight, LogOut, ChevronLeft } from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -23,7 +23,7 @@
 			}
 		}, 60_000);
 
-		const handleRealtimeUpdate = () => refreshNavBadges(true);
+		const handleRealtimeUpdate = () => scheduleNavBadgesRefresh(1500);
 		const realtimeEvents = [
 			'ReceiptCreated',
 			'ReceiptUpdated',

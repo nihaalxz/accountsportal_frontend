@@ -8,7 +8,7 @@
 	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
-	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection } from '$features/suppliers/api';
+	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection, completeOperatorVisaWork } from '$features/suppliers/api';
 	import { validateSupplierPaymentAgainstPayableSale } from '$features/suppliers/payment-validation';
 	import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
 	import type { StaffUserResponse } from '$features/staffs/types/staff-types';
@@ -114,10 +114,11 @@
 	let localOperationClosedOverride = $state<boolean | null>(null);
 	let localDealClosedOverride = $state<boolean | null>(null);
 
-	// Visa Document Upload state (Operations tab)
+	// Visa Document Upload & Operator Work Complete state (Operations tab)
 	let visaDocumentFile = $state<File | null>(null);
 	let visaDocumentUploading = $state(false);
 	let visaDocumentInput = $state<HTMLInputElement | null>(null);
+	let operatorWorkCompleting = $state(false);
 
 	// Visa Rejection Settlement state (Operations tab when status is Reject Pending)
 	let rejectDocFile = $state<File | null>(null);
@@ -183,6 +184,23 @@
 			toast.error(err?.message || 'Failed to upload visa document.');
 		} finally {
 			visaDocumentUploading = false;
+		}
+	}
+
+	async function handleCompleteOperatorWork() {
+		if (!bookingId || operatorWorkCompleting) return;
+		operatorWorkCompleting = true;
+		try {
+			const res = await completeOperatorVisaWork(bookingId);
+			if (sd && res?.processingStatus) {
+				sd.processingStatus = res.processingStatus;
+			}
+			toast.success(res?.message || 'Visa status updated to Operator Work Complete.');
+			await fetchDetail();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to mark Operator Work Complete.');
+		} finally {
+			operatorWorkCompleting = false;
 		}
 	}
 
@@ -430,6 +448,16 @@
 	// Calculated authoritative profit for the booking
 	const normBookingProcessingStatus = $derived(
 		(sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')
+	);
+	const canCompleteOperatorWork = $derived(
+		(serviceType === 'visa' || serviceType === 'visas') &&
+		!isOperationClosed &&
+		hasSettledSupplierPayments &&
+		(normBookingProcessingStatus === 'under review' || normBookingProcessingStatus === 'processing')
+	);
+	const hasOperationsAlert = $derived(
+		(serviceType === 'visa' || serviceType === 'visas') &&
+		(normBookingProcessingStatus === 'reject pending' || canCompleteOperatorWork)
 	);
 	const isDealCancelledBooking = $derived(normBookingProcessingStatus === 'deal cancelled');
 
@@ -1717,8 +1745,22 @@
 					>
 						<IconComp class="h-3.5 w-3.5" />
 						<span>{tab.label}</span>
-						{#if tab.id === 'operations' && (serviceType === 'visa' || serviceType === 'visas') && normBookingProcessingStatus === 'reject pending'}
-							<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-600 text-white">Action</span>
+						{#if tab.id === 'operations' && hasOperationsAlert}
+							{#if normBookingProcessingStatus === 'reject pending'}
+								<span class="relative inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-600 text-white">
+									<span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
+									<AlertCircle class="h-2.5 w-2.5" />
+									Action
+								</span>
+							{:else}
+								<span class="inline-flex items-center gap-1 ml-0.5" title="Important: Click Operator Work Complete after approving first supplier payment">
+									<span class="relative flex h-2 w-2">
+										<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+										<span class="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
+									</span>
+									<AlertCircle class="h-3.5 w-3.5 text-red-600" />
+								</span>
+							{/if}
 						{/if}
 						{#if isTabLocked}
 							<Lock class="h-3 w-3 text-amber-500 ml-0.5" />
@@ -2422,11 +2464,62 @@
 		<!-- ─── OPERATIONS TAB (VISA REJECTION & VISA DOCUMENT) ─────────────── -->
 		{:else if activeTab === 'operations' && (serviceType === 'visa' || serviceType === 'visas')}
 			{@const normOpStatus = (sd?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ')}
+			{@const isUnderReviewOrProcessing = normOpStatus === 'under review' || normOpStatus === 'processing'}
 			{@const isApprovedStatus = normOpStatus === 'approved'}
 			{@const isRejectPendingStatus = normOpStatus === 'reject pending'}
 			{@const isRejectedStatus = normOpStatus === 'rejected'}
 			{@const canUploadVisaDoc = !isDealClosed && isApprovedStatus}
 			<div class="space-y-4">
+				{#if isUnderReviewOrProcessing && !isOperationClosed}
+					{#if hasSettledSupplierPayments}
+						<div class="bg-card border-2 border-red-500/35 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+							<div class="flex items-start gap-3">
+								<div class="relative p-2.5 rounded-xl bg-red-500/10 text-red-600 border border-red-500/25 shrink-0">
+									<AlertCircle class="h-5 w-5" />
+									<span class="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+										<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+										<span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
+									</span>
+								</div>
+								<div class="space-y-1">
+									<div class="flex items-center gap-2 flex-wrap">
+										<h2 class="text-sm font-bold text-foreground">Important: Mark Operator Work Complete</h2>
+										<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+											<AlertCircle class="h-3 w-3" /> Action Required
+										</span>
+									</div>
+									<p class="text-xs text-muted-foreground leading-relaxed">
+										The first supplier payment has been approved. Click <strong>Operator Work Complete</strong> to update this visa's processing status to <strong>Operator Work Complete</strong> for Receptionist review in Operations Portal.
+									</p>
+								</div>
+							</div>
+							{#if hasRole('accountant')}
+								<Button
+									type="button"
+									onclick={handleCompleteOperatorWork}
+									disabled={operatorWorkCompleting}
+									class="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+								>
+									<CheckCircle2 class="h-4 w-4" />
+									{operatorWorkCompleting ? 'Updating Status...' : 'Operator Work Complete'}
+								</Button>
+							{/if}
+						</div>
+					{:else}
+						<div class="flex items-center gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/25">
+							<div class="p-2 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
+								<AlertCircle class="h-4 w-4" />
+							</div>
+							<div>
+								<p class="text-xs font-bold text-amber-900 dark:text-amber-200">Awaiting First Supplier Payment Approval</p>
+								<p class="text-[11px] text-muted-foreground">
+									Once the first supplier payment is approved in the Supplier/Returns tab, the <strong>Operator Work Complete</strong> action will appear here.
+								</p>
+							</div>
+						</div>
+					{/if}
+				{/if}
+
 				{#if isRejectPendingStatus}
 					<div class="bg-card border-2 border-red-500/30 rounded-2xl p-5 space-y-5 shadow-xs">
 						<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">

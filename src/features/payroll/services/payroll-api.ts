@@ -134,13 +134,21 @@ export async function getSalaryPayments(
 	month?: number,
 	year?: number,
 	portalType?: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	startDate?: string,
+	endDate?: string,
+	page?: number,
+	pageSize?: number
 ): Promise<SalaryPayment[]> {
 	const params = new URLSearchParams();
 	if (status) params.append('status', status);
 	if (month) params.append('month', month.toString());
 	if (year) params.append('year', year.toString());
 	if (portalType) params.append('portalType', portalType);
+	if (startDate) params.append('startDate', startDate);
+	if (endDate) params.append('endDate', endDate);
+	if (page) params.append('page', page.toString());
+	if (pageSize) params.append('pageSize', pageSize.toString());
 	const query = params.toString() ? `?${params.toString()}` : '';
 
 	return apiFetch<SalaryPayment[]>(`api/Payroll/payments${query}`, { signal });
