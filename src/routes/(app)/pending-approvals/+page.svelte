@@ -503,6 +503,14 @@
 			if (queryEnd) commonParams.endDate = queryEnd;
 			if (historyLimit) commonParams.pageSize = historyLimit;
 
+			const failedSources: string[] = [];
+			const track = <T>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
+				p.catch((err) => {
+					console.error(`[PendingApprovals] Failed to load ${label}:`, err);
+					failedSources.push(label);
+					return fallback;
+				});
+
 			const [
 				approvalsRes,
 				expensesRes,
@@ -513,46 +521,82 @@
 				supplierPaymentsRes,
 				salaryPaymentsRes
 			] = await Promise.all([
-				apiFetch<PendingApprovalItem[]>('api/pending-approvals', {
-					params: { status: paStatus, ...commonParams }
-				}).catch(() => []),
-				apiFetch<PendingExpenseItem[]>('api/Expenses', {
-					params: { status: expStatus, ...commonParams }
-				}).catch(() => []),
-				apiFetch<PendingTransactionItem[]>('api/Transaction', {
-					params: {
-						status: txnStatus,
-						treasuryOnly: true,
-						pageSize: statusFilter === 'pending' ? 500 : 250,
-						...(queryStart ? { startDate: queryStart } : {}),
-						...(queryEnd ? { endDate: queryEnd } : {})
-					}
-				}).catch(() => []),
-				apiFetch<PendingJournalItem[]>('api/JournalEntries', {
-					params: { status: jrnStatus, ...commonParams }
-				}).catch(() => []),
-				apiFetch<any[]>('api/purchase-returns', {
-					params: { status: prStatus, ...commonParams }
-				}).catch(() => []),
-				apiFetch<any[]>('api/sales-returns', {
-					params: { status: srStatus, ...commonParams }
-				}).catch(() => []),
-				apiFetch<PendingSupplierSettlementItem[]>('api/supplier-payments', {
-					params: { status: spStatus, treasuryOnly: true, ...commonParams }
-				}).catch(() => []),
-				getSalaryPayments(
-					salStatus,
-					undefined,
-					undefined,
-					undefined,
-					undefined,
-					queryStart || undefined,
-					queryEnd || undefined,
-					undefined,
-					historyLimit
-				).catch(() => [] as SalaryPayment[]),
+				track(
+					'Registrations',
+					apiFetch<PendingApprovalItem[]>('api/pending-approvals', {
+						params: { status: paStatus, ...commonParams }
+					}),
+					[] as PendingApprovalItem[]
+				),
+				track(
+					'Payment Vouchers',
+					apiFetch<PendingExpenseItem[]>('api/Expenses', {
+						params: { status: expStatus, ...commonParams }
+					}),
+					[] as PendingExpenseItem[]
+				),
+				track(
+					'Treasury Transactions',
+					apiFetch<PendingTransactionItem[]>('api/Transaction', {
+						params: {
+							status: txnStatus,
+							treasuryOnly: true,
+							pageSize: statusFilter === 'pending' ? 1000 : 250,
+							...(queryStart ? { startDate: queryStart } : {}),
+							...(queryEnd ? { endDate: queryEnd } : {})
+						}
+					}),
+					[] as PendingTransactionItem[]
+				),
+				track(
+					'Party Transfers',
+					apiFetch<PendingJournalItem[]>('api/JournalEntries', {
+						params: { status: jrnStatus, ...commonParams }
+					}),
+					[] as PendingJournalItem[]
+				),
+				track(
+					'Purchase Returns',
+					apiFetch<any[]>('api/purchase-returns', {
+						params: { status: prStatus, ...commonParams }
+					}),
+					[] as any[]
+				),
+				track(
+					'Sales Returns',
+					apiFetch<any[]>('api/sales-returns', {
+						params: { status: srStatus, ...commonParams }
+					}),
+					[] as any[]
+				),
+				track(
+					'Supplier Settlements',
+					apiFetch<PendingSupplierSettlementItem[]>('api/supplier-payments', {
+						params: { status: spStatus, treasuryOnly: true, ...commonParams }
+					}),
+					[] as PendingSupplierSettlementItem[]
+				),
+				track(
+					'Salary Payouts',
+					getSalaryPayments(
+						salStatus,
+						undefined,
+						undefined,
+						undefined,
+						undefined,
+						queryStart || undefined,
+						queryEnd || undefined,
+						undefined,
+						historyLimit
+					),
+					[] as SalaryPayment[]
+				),
 				loadStaticLookups(false)
 			]);
+
+			if (failedSources.length > 0) {
+				addToast(`Some approval sections failed to load: ${failedSources.join(', ')}.`, 'error');
+			}
 
 			pendingApprovals = approvalsRes || [];
 

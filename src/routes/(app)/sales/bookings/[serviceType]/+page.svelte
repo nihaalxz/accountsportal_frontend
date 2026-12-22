@@ -19,7 +19,8 @@
 		Download,
 		Printer,
 		SlidersHorizontal,
-		Eye
+		Eye,
+		AlertCircle
 	} from 'lucide-svelte';
 
 	// Svelte 5 page route params
@@ -302,6 +303,27 @@
 		const label = raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 		return { label, className: PROCESSING_STATUS_TONES[tone] };
 	}
+
+	function isVisaOperationsAlertRow(row: any): boolean {
+		const st = (serviceType || '').toLowerCase();
+		if (st !== 'visa' && st !== 'visas') return false;
+		if (row?.hasOperationsAlert) return true;
+		const norm = (row?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ');
+		if (norm === 'reject pending') return true;
+		return (
+			!row?.operationClosed &&
+			Boolean(row?.hasApprovedSupplierPayment) &&
+			(norm === 'under review' || norm === 'processing')
+		);
+	}
+
+	function getVisaOperationsAlertTitle(row: any): string {
+		const norm = (row?.processingStatus || '').trim().toLowerCase().replace(/_/g, ' ');
+		if (norm === 'reject pending') {
+			return 'Important: Reject Pending requires action in Operations tab';
+		}
+		return 'Important: First supplier payment approved — click Operator Work Complete inside Operations tab';
+	}
 </script>
 
 <svelte:head>
@@ -548,14 +570,31 @@
 							{/if}
 							{#if columns.processingStatus?.visible}
 								{@const statusBadge = getProcessingStatusBadge(row.processingStatus)}
+								{@const showOpsAlert = isVisaOperationsAlertRow(row)}
 								<td class="p-4">
-									{#if statusBadge}
-										<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap {statusBadge.className}">
-											{statusBadge.label}
-										</span>
-									{:else}
-										<span class="text-muted-foreground font-semibold">—</span>
-									{/if}
+									<div class="inline-flex items-center gap-2">
+										{#if statusBadge}
+											<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap {statusBadge.className}">
+												{statusBadge.label}
+											</span>
+										{:else}
+											<span class="text-muted-foreground font-semibold">—</span>
+										{/if}
+										{#if showOpsAlert}
+											<a
+												href="/sales/bookings/{serviceType}/{row.id}"
+												class="inline-flex items-center gap-1 print:hidden"
+												title={getVisaOperationsAlertTitle(row)}
+												aria-label={getVisaOperationsAlertTitle(row)}
+											>
+												<span class="relative flex h-2 w-2">
+													<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+													<span class="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
+												</span>
+												<AlertCircle class="h-3.5 w-3.5 text-red-600 shrink-0" />
+											</a>
+										{/if}
+									</div>
 								</td>
 							{/if}
 							{#if columns.isDealClosed?.visible}
