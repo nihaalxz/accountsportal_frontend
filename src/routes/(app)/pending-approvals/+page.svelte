@@ -11,7 +11,7 @@
 	import * as Alert from '$lib/components/ui/alert';
 	import * as Card from '$lib/components/ui/card';
 	import { addToast } from '$lib/stores/toast';
-	import { formatDateTime, getBahrainDateString, getBahrainPresetRanges } from '$lib/formatters/date';
+	import { formatDateOnly, formatDateTime, getBahrainDateString, getBahrainPresetRanges } from '$lib/formatters/date';
 	import { approveExpense, rejectExpense, getExpenseHeaders } from '$features/expenses/api';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
@@ -1243,7 +1243,7 @@
 					ch,
 					`${sal.payoutType || 'SalaryPayout'} - ${String(sal.payrollMonth).padStart(2, '0')}/${sal.payrollYear}${sal.remarks ? ` (${sal.remarks})` : ''}`,
 					getUserLabel(sal.paidByUserId),
-					formatDateTime(sal.paymentDate || sal.createdAt),
+					formatDateTime(sal.createdAt || sal.paymentDate),
 					sal.status.toUpperCase(),
 					sal.status === 'Paid' ? 'Master Accountant' : '—',
 					'—'
@@ -1261,7 +1261,7 @@
 					getPaymentChannelLabel(exp.paymentMethod, exp.sourceAccountId, exp.sourceBankId),
 					exp.description || exp.notes || 'Expense Payment',
 					getUserLabel(exp.createdBy),
-					formatDateTime(exp.expenseDate || exp.createdAt),
+					formatDateTime(exp.createdAt || exp.expenseDate),
 					exp.status.toUpperCase(),
 					'Master Accountant',
 					'—'
@@ -2313,9 +2313,16 @@
 								</div>
 
 								<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
-									<span>Payment Date:</span>
-									<span class="font-mono text-foreground font-semibold">{formatDateTime(payout.paymentDate || payout.createdAt)}</span>
-									<span>·</span>
+									{#if payout.paymentDate}
+										<span>Payment Date:</span>
+										<span class="font-mono text-foreground font-semibold">{formatDateOnly(payout.paymentDate)}</span>
+										<span>·</span>
+									{/if}
+									{#if payout.createdAt}
+										<span>Submitted:</span>
+										<span class="font-mono text-foreground font-semibold">{formatDateTime(payout.createdAt)}</span>
+										<span>·</span>
+									{/if}
 									<span>{String(payout.payrollMonth).padStart(2, '0')}/{payout.payrollYear}</span>
 								</div>
 							</div>
@@ -2637,7 +2644,7 @@
 								<span>Submitted by</span>
 								<span class="font-bold text-foreground">{getUserLabel(expense.createdBy)}</span>
 								<span>·</span>
-								<span class="font-mono">{formatDateTime(expense.expenseDate || expense.createdAt)}</span>
+								<span class="font-mono">{formatDateTime(expense.createdAt || expense.expenseDate)}</span>
 								<a
 									href={getDetailUrl('expense', expense.id)}
 									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"

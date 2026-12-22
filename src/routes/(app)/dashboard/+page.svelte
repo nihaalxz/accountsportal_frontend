@@ -17,7 +17,8 @@
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { addToast } from '$lib/stores/toast';
-	import { approveExpense, rejectExpense } from '$features/expenses/api';
+	import { approveExpense, rejectExpense, getExpenseHeaders } from '$features/expenses/api';
+	import { setPendingApprovalsCount } from '$lib/stores/nav-badges';
 	import { RefreshCw, Landmark, Receipt, Users, Banknote, CheckSquare, Clock, ArrowRight, Check, X, User, Building2, Wallet, ArrowDownLeft, ArrowUpRight, ExternalLink, Briefcase, ShieldCheck } from 'lucide-svelte';
 	import { DateDisplay } from '$lib/components';
 
@@ -25,6 +26,7 @@
 	let recentTransactions: TransactionResponse[] = $state([]);
 	let pendingApprovals: any[] = $state([]);
 	let pendingExpenses: any[] = $state([]);
+	let pendingSummaryTotal: number | null = $state(null);
 	let openDealsCount = $state(0);
 	let pendingSupplierPaymentsCount = $state(0);
 	let loading = $state(true);
@@ -34,7 +36,7 @@
 
 	let abortController: AbortController | null = null;
 
-	const totalPendingCount = $derived(pendingApprovals.length + pendingExpenses.length);
+	const totalPendingCount = $derived(pendingSummaryTotal ?? (pendingApprovals.length + pendingExpenses.length));
 
 	async function loadDashboardData() {
 		loading = true;
@@ -47,11 +49,14 @@
 		abortController = new AbortController();
 
 		try {
-			const [summaryRes, transactionsRes, pendingRes, expensesRes, openDealsRes, supplierPaymentsRes] = await Promise.all([
+			const isMaster = hasRole('master_accountant');
+			const [summaryRes, transactionsRes, pendingSummaryRes, pendingRes, expensesRes, headersRes, openDealsRes, supplierPaymentsRes] = await Promise.all([
 				getReconciliationSummary(abortController.signal),
 				getRecentTransactions(abortController.signal),
-				hasRole('master_accountant') ? apiFetch<any[]>('api/pending-approvals?status=pending').catch(() => []) : Promise.resolve([]),
-				hasRole('master_accountant') ? apiFetch<any[]>('api/Expenses').catch(() => []) : Promise.resolve([]),
+				isMaster ? apiFetch<{ total?: number }>('api/pending-approvals/summary').catch(() => null) : Promise.resolve(null),
+				isMaster ? apiFetch<any[]>('api/pending-approvals?status=pending').catch(() => []) : Promise.resolve([]),
+				isMaster ? apiFetch<any[]>('api/Expenses?status=pending').catch(() => []) : Promise.resolve([]),
+				isMaster ? getExpenseHeaders().catch(() => []) : Promise.resolve([]),
 				hasRole('normal_accountant') ? apiFetch<any>('api/sales-entries/open-deals/summary').catch(() => null) : Promise.resolve(null),
 				hasRole('normal_accountant') ? apiFetch<any>('api/supplier-payments/pending-count').catch(() => null) : Promise.resolve(null)
 			]);
@@ -59,7 +64,22 @@
 			summary = summaryRes;
 			recentTransactions = transactionsRes;
 			pendingApprovals = pendingRes || [];
-			pendingExpenses = (expensesRes || []).filter((e: any) => (e.status || '').toLowerCase() === 'pendingapproval');
+			const categoriesById = new Map((headersRes || []).map((h: any) => [Number(h.id), h]));
+			pendingExpenses = (expensesRes || []).filter((e: any) => {
+				if ((e.status || '').toLowerCase() !== 'pendingapproval') return false;
+				if (e.correlationId && String(e.correlationId).startsWith('SalaryPayout_')) return false;
+				if (e.correlationId && String(e.correlationId).startsWith('ContraTransfer_')) return false;
+				const cat = categoriesById.get(Number(e.expenseCategoryId));
+				if (cat && (cat.category === 'Contra' || cat.name === 'Internal Contra Transfer' || cat.name === 'Staff Salary')) return false;
+				return true;
+			});
+
+			if (pendingSummaryRes && typeof pendingSummaryRes.total === 'number') {
+				pendingSummaryTotal = Math.max(0, pendingSummaryRes.total);
+				setPendingApprovalsCount(pendingSummaryTotal);
+			} else {
+				pendingSummaryTotal = null;
+			}
 
 			if (supplierPaymentsRes && typeof supplierPaymentsRes.count === 'number') {
 				pendingSupplierPaymentsCount = supplierPaymentsRes.count;
@@ -335,7 +355,7 @@
 								{/if}
 							</h2>
 							<p class="text-xs text-muted-foreground">
-								Entity registrations, payment headers, and payment vouchers awaiting your approval
+								Registrations, payment vouchers, transfers, supplier settlements, returns, and salary payouts awaiting your approval
 							</p>
 						</div>
 					</div>
@@ -354,6 +374,11 @@
 						<Clock class="h-6 w-6 text-muted-foreground/40" />
 						<span class="font-semibold text-foreground">No Pending Approvals</span>
 						<span>All submitted requests and payment vouchers are currently up to date.</span>
+					</div>
+				{:else if pendingApprovals.length === 0 && pendingExpenses.length === 0}
+					<div class="py-4 px-3 rounded-xl bg-muted/30 border border-border/60 text-xs text-muted-foreground flex items-center justify-between gap-3">
+						<span>{totalPendingCount} item{totalPendingCount === 1 ? '' : 's'} pending in Treasury Transactions, Party Transfers, Supplier Settlements, Returns, or Salary Payouts.</span>
+						<a href="/pending-approvals" class="font-bold text-amber-600 hover:underline shrink-0">Open Queue &rarr;</a>
 					</div>
 				{:else}
 					<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
