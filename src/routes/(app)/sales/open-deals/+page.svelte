@@ -628,7 +628,7 @@
 							<!-- Logged Date -->
 							{#if columns.createdAt?.visible}
 								<td class="p-4 font-mono text-muted-foreground">
-									<DateDisplay value={row.createdAt} />
+									<DateDisplay value={row.createdAt} stackTime />
 								</td>
 							{/if}
 

@@ -611,7 +611,7 @@
 								</td>
 							{/if}
 							{#if columns.createdAt?.visible}
-								<td class="p-4 font-mono text-muted-foreground"><DateDisplay value={row.createdAt} /></td>
+								<td class="p-4 font-mono text-muted-foreground"><DateDisplay value={row.createdAt} stackTime /></td>
 							{/if}
 							<td class="p-4 text-center print:hidden">
 								<a
