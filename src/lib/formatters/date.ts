@@ -102,7 +102,11 @@ export function formatDateTime(value: string | Date | null | undefined, locale =
 /**
  * Formats time-only in Bahrain AST (+03:00) from a Date or ISO timestamp.
  */
-export function formatBahrainTime(value: string | Date | null | undefined, locale = 'en-US'): string {
+export function formatBahrainTime(
+	value: string | Date | null | undefined,
+	locale = 'en-US',
+	includeSeconds = true
+): string {
 	if (!value) return '—';
 	const date = parseDate(value);
 	if (!date) return '—';
@@ -110,7 +114,7 @@ export function formatBahrainTime(value: string | Date | null | undefined, local
 	return new Intl.DateTimeFormat(locale, {
 		hour: 'numeric',
 		minute: '2-digit',
-		second: '2-digit',
+		...(includeSeconds ? { second: '2-digit' } : {}),
 		hour12: true,
 		timeZone: BAHRAIN_TIMEZONE
 	}).format(date);

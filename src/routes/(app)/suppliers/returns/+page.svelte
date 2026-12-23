@@ -595,7 +595,7 @@
 										{tx.documentNumber || `TXSTRN${String(tx.id).padStart(6, '0')}`}
 									</a>
 									<div class="text-[10px] text-muted-foreground font-sans font-normal mt-0.5">
-										<DateDisplay date={tx.createdAt} format="short" />
+										<DateDisplay date={tx.createdAt} format="short" stackTime />
 									</div>
 								</td>
 
@@ -835,7 +835,7 @@
 								{tx.documentNumber || `TXSTRN${String(tx.id).padStart(6, '0')}`}
 							</a>
 							<div class="text-xs text-muted-foreground">
-								<DateDisplay date={tx.createdAt} format="short" />
+								<DateDisplay date={tx.createdAt} format="short" showTime />
 							</div>
 						</div>
 						<FinancialStatusBadge status={tx.status} />

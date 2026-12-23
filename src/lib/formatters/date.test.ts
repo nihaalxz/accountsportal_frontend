@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatDateOnly, formatDateTime, formatTimeOnly } from './date';
+import { formatBahrainTime, formatDateOnly, formatDateTime, formatTimeOnly } from './date';
 
 describe('Date/Time Formatters', () => {
 	describe('formatDateOnly', () => {
@@ -27,6 +27,13 @@ describe('Date/Time Formatters', () => {
 			const result = formatDateTime('2026-07-10T12:00:00');
 			expect(result).toContain('Jul 10, 2026');
 			expect(result).toContain('3:00 PM');
+		});
+	});
+
+	describe('formatBahrainTime', () => {
+		it('should format Bahrain time with and without seconds', () => {
+			expect(formatBahrainTime('2026-12-23T08:13:05Z')).toBe('11:13:05 AM');
+			expect(formatBahrainTime('2026-12-23T08:13:05Z', 'en-US', false)).toBe('11:13 AM');
 		});
 	});
 

@@ -496,7 +496,7 @@
 								<td class="p-3.5 space-y-0.5">
 									<span class="font-mono font-bold text-foreground block">{tx.documentNumber}</span>
 									<span class="text-[10px] text-muted-foreground block">
-										<DateDisplay value={tx.createdAt} />
+										<DateDisplay value={tx.createdAt} stackTime />
 									</span>
 								</td>
 
