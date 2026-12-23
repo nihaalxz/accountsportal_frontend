@@ -79,6 +79,15 @@ class StaffsStore {
 		if (portal === 'operational') return this.loadOperational(force);
 		if (portal === 'hr') return this.loadHr(force);
 	}
+
+	async loadAllPortals(force = false) {
+		await Promise.allSettled([
+			this.loadAccounts(force),
+			this.loadSales(force),
+			this.loadOperational(force),
+			this.loadHr(force)
+		]);
+	}
 }
 
 export const staffsStore = new StaffsStore();

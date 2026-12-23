@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, UserPlus, ShieldAlert } from 'lucide-svelte';
+	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, UserPlus, ShieldAlert, UserX } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
 	import { staffsStore } from '$features/staffs/stores/staffs-store.svelte';
 	import CreateStaffModal from '$features/staffs/components/CreateStaffModal.svelte';
@@ -18,11 +18,19 @@
 					: 'accounts'
 	);
 
+	const deactivatedCount = $derived(
+		staffsStore.accounts.data.filter((u) => !u.isActive).length +
+		staffsStore.sales.data.filter((u) => !u.isActive).length +
+		staffsStore.operational.data.filter((u) => !u.isActive).length +
+		staffsStore.hr.data.filter((u) => !u.isActive).length
+	);
+
 	const tabs = [
 		{ label: 'Accounts Staff', route: '/staffs/accounts', icon: Wallet },
 		{ label: 'Sales Staff', route: '/staffs/sales', icon: Briefcase },
 		{ label: 'Operational Staff', route: '/staffs/operational', icon: ShieldCheck },
-		{ label: 'HR Staff', route: '/staffs/hr', icon: UserCog }
+		{ label: 'HR Staff', route: '/staffs/hr', icon: UserCog },
+		{ label: 'Deactivated Users', route: '/staffs/deactivated', icon: UserX }
 	];
 
 	function isActiveRoute(currentPath: string, targetRoute: string): boolean {
@@ -82,6 +90,11 @@
 				>
 					<tab.icon class="h-4 w-4" />
 					{tab.label}
+					{#if tab.route === '/staffs/deactivated' && deactivatedCount > 0}
+						<span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 border border-rose-500/20">
+							{deactivatedCount}
+						</span>
+					{/if}
 				</a>
 			{/each}
 		</div>

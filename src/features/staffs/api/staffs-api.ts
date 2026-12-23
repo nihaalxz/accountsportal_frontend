@@ -34,9 +34,28 @@ export async function createHrStaff(data: {
 }
 
 export async function updateHrStaffStatus(id: number, isActive: boolean): Promise<{ message: string }> {
-	return await apiFetch<{ message: string }>(`api/staffs/hr/${id}/status`, {
+	return await updateStaffStatus('hr', id, isActive);
+}
+
+export async function updateStaffStatus(
+	portal: PortalType,
+	id: number,
+	isActive: boolean
+): Promise<{ message: string; isActive?: boolean }> {
+	return await apiFetch<{ message: string; isActive?: boolean }>(`api/staffs/${portal}/${id}/status`, {
 		method: 'PUT',
 		body: JSON.stringify({ isActive })
+	});
+}
+
+export async function updateStaffPassword(
+	portal: PortalType,
+	id: number,
+	newPassword: string
+): Promise<{ message: string }> {
+	return await apiFetch<{ message: string }>(`api/staffs/${portal}/${id}/password`, {
+		method: 'PUT',
+		body: JSON.stringify({ newPassword })
 	});
 }
 

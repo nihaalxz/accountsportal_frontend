@@ -8,14 +8,15 @@
 	import EditPermissionsModal from './EditPermissionsModal.svelte';
 	import EditEmailModal from './EditEmailModal.svelte';
 	import EditSalesTargetModal from './EditSalesTargetModal.svelte';
-	import { Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Pencil, Mail, Target, Power } from 'lucide-svelte';
-	import { hasRole } from '$lib/stores/auth';
-	import { updateHrStaffRole, updateHrStaffStatus } from '../api/staffs-api';
+	import ResetPasswordModal from './ResetPasswordModal.svelte';
+	import { Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Pencil, Mail, Target, Power, KeyRound, X, Loader2 } from 'lucide-svelte';
+	import { hasRole, currentUser } from '$lib/stores/auth';
+	import { updateHrStaffRole, updateStaffStatus } from '../api/staffs-api';
 	import { toast } from '$lib/stores/toast';
 
 	let props = $props<{
 		users: StaffUserResponse[];
-		portal: PortalType;
+		portal: PortalType | 'deactivated';
 		loading?: boolean;
 		error?: string | null;
 		showOperationalPermissions?: boolean;
@@ -24,9 +25,15 @@
 
 	let searchQuery = $state('');
 	let statusFilter = $state<'all' | 'active' | 'inactive'>('all');
+	let portalFilter = $state<'all' | PortalType>('all');
 	let roleFilter = $state<string>('all');
 	let currentPage = $state(1);
 	let pageSize = $state(50);
+
+	function effectivePortal(u: StaffUserResponse | null): PortalType {
+		if (u?.portal) return u.portal;
+		return props.portal === 'deactivated' ? 'accounts' : props.portal;
+	}
 
 	let editingUser = $state<StaffUserResponse | null>(null);
 	let showEditModal = $state(false);
@@ -37,10 +44,17 @@
 	let editingTargetUser = $state<StaffUserResponse | null>(null);
 	let showEditTargetModal = $state(false);
 
+	let resetPasswordUser = $state<StaffUserResponse | null>(null);
+	let showResetPasswordModal = $state(false);
+
+	let statusConfirmUser = $state<StaffUserResponse | null>(null);
+	let togglingStatusId = $state<number | null>(null);
+
 	// Reset page on filter changes
 	$effect(() => {
 		const _q = searchQuery;
 		const _s = statusFilter;
+		const _p = portalFilter;
 		const _r = roleFilter;
 		currentPage = 1;
 	});
@@ -48,11 +62,18 @@
 	const filteredUsers = $derived.by(() => {
 		let list: StaffUserResponse[] = props.users || [];
 
-		if (statusFilter === 'active') list = list.filter((u: StaffUserResponse) => u.isActive);
-		else if (statusFilter === 'inactive') list = list.filter((u: StaffUserResponse) => !u.isActive);
+		if (props.portal === 'deactivated') {
+			list = list.filter((u: StaffUserResponse) => !u.isActive);
+			if (portalFilter !== 'all') {
+				list = list.filter((u: StaffUserResponse) => effectivePortal(u) === portalFilter);
+			}
+		} else {
+			if (statusFilter === 'active') list = list.filter((u: StaffUserResponse) => u.isActive);
+			else if (statusFilter === 'inactive') list = list.filter((u: StaffUserResponse) => !u.isActive);
 
-		if (props.portal === 'operational' && roleFilter !== 'all') {
-			list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
+			if (props.portal === 'operational' && roleFilter !== 'all') {
+				list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
+			}
 		}
 
 		if (searchQuery.trim()) {
@@ -106,16 +127,28 @@
 		}
 	}
 
-	async function handleHrToggleStatus(u: StaffUserResponse) {
-		updatingHrId = u.id;
+	function isSelfAccountsUser(u: StaffUserResponse): boolean {
+		if (effectivePortal(u) !== 'accounts') return false;
+		const loggedInEmail = ($currentUser?.email || '').trim().toLowerCase();
+		const targetEmail = (u.email || '').trim().toLowerCase();
+		return Boolean(loggedInEmail && targetEmail && loggedInEmail === targetEmail);
+	}
+
+	async function confirmToggleStatus() {
+		const u = statusConfirmUser;
+		if (!u) return;
+		togglingStatusId = u.id;
+		const targetState = !u.isActive;
+		const targetPortal = effectivePortal(u);
 		try {
-			await updateHrStaffStatus(u.id, !u.isActive);
-			toast.success(`${u.name} is now ${!u.isActive ? 'active' : 'inactive'}.`);
+			await updateStaffStatus(targetPortal, u.id, targetState);
+			toast.success(`${u.name} is now ${targetState ? 'active' : 'inactive'}.`);
+			statusConfirmUser = null;
 			props.onRefresh?.();
 		} catch (err: any) {
-			toast.error(err?.message || 'Failed to update HR status.');
+			toast.error(err?.message || 'Failed to update user status.');
 		} finally {
-			updatingHrId = null;
+			togglingStatusId = null;
 		}
 	}
 
@@ -146,6 +179,11 @@
 		editingTargetUser = u;
 		showEditTargetModal = true;
 	}
+
+	function openResetPasswordModal(u: StaffUserResponse) {
+		resetPasswordUser = u;
+		showResetPasswordModal = true;
+	}
 </script>
 
 <div class="space-y-4">
@@ -162,14 +200,27 @@
 				/>
 			</div>
 
-			<select
-				bind:value={statusFilter}
-				class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
-			>
-				<option value="all">All Status</option>
-				<option value="active">Active Only</option>
-				<option value="inactive">Inactive Only</option>
-			</select>
+			{#if props.portal === 'deactivated'}
+				<select
+					bind:value={portalFilter}
+					class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
+				>
+					<option value="all">All Portals</option>
+					<option value="accounts">Accounts</option>
+					<option value="sales">Sales</option>
+					<option value="operational">Operational</option>
+					<option value="hr">HR</option>
+				</select>
+			{:else}
+				<select
+					bind:value={statusFilter}
+					class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
+				>
+					<option value="all">All Status</option>
+					<option value="active">Active Only</option>
+					<option value="inactive">Inactive Only</option>
+				</select>
+			{/if}
 
 			{#if props.portal === 'operational'}
 				<select
@@ -244,7 +295,8 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-border/50">
-						{#each paginatedUsers as u (u.id + '-' + (u.email || Math.random()))}
+						{#each paginatedUsers as u (`${effectivePortal(u)}-${u.id}`)}
+							{@const rowPortal = effectivePortal(u)}
 							<tr class="hover:bg-muted/20 transition-colors">
 								<!-- Employee -->
 								<td class="px-4 py-3.5">
@@ -257,7 +309,7 @@
 											/>
 										{:else}
 											<div
-												class="h-9 w-9 rounded-full bg-gradient-to-br {avatarGradient(props.portal)} flex items-center justify-center shrink-0 text-white font-bold text-xs shadow-sm"
+												class="h-9 w-9 rounded-full bg-gradient-to-br {avatarGradient(rowPortal)} flex items-center justify-center shrink-0 text-white font-bold text-xs shadow-sm"
 											>
 												{initials(u.name)}
 											</div>
@@ -271,7 +323,7 @@
 
 								<!-- Portal Badge -->
 								<td class="px-4 py-3.5">
-									<PortalBadge portal={props.portal} />
+									<PortalBadge portal={rowPortal} />
 								</td>
 
 								<!-- Role -->
@@ -348,6 +400,7 @@
 											{/if}
 
 											<button
+												type="button"
 												onclick={() => openEditEmailModal(u)}
 												class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-blue-200/80 bg-blue-500/10 text-blue-700 hover:bg-blue-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
 												title="Update Email Address"
@@ -356,8 +409,19 @@
 												<span>Email</span>
 											</button>
 
+											<button
+												type="button"
+												onclick={() => openResetPasswordModal(u)}
+												class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-200/80 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+												title="Change Password"
+											>
+												<KeyRound class="h-3 w-3" />
+												<span>Password</span>
+											</button>
+
 											{#if props.showOperationalPermissions}
 												<button
+													type="button"
 													onclick={() => openEditModal(u)}
 													class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-purple-200/80 bg-purple-500/10 text-purple-700 hover:bg-purple-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
 													title="Edit Operational Role & Permissions"
@@ -379,16 +443,27 @@
 													<option value="hr_manager">HR Manager</option>
 													<option value="hr_viewer">HR Viewer</option>
 												</select>
-												<button
-													onclick={() => handleHrToggleStatus(u)}
-													disabled={updatingHrId === u.id}
-													class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background hover:bg-muted text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-													title={u.isActive ? 'Deactivate HR User' : 'Activate HR User'}
-												>
-													<Power class="h-3 w-3" />
-													<span>{u.isActive ? 'Deactivate' : 'Activate'}</span>
-												</button>
 											{/if}
+
+											<button
+												type="button"
+												onclick={() => (statusConfirmUser = u)}
+												disabled={togglingStatusId === u.id || (u.isActive && isSelfAccountsUser(u))}
+												class={[
+													'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed',
+													u.isActive
+														? 'border-rose-200/80 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20'
+														: 'border-emerald-200/80 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20'
+												].join(' ')}
+												title={u.isActive && isSelfAccountsUser(u)
+													? 'You cannot deactivate your own account'
+													: u.isActive
+														? 'Deactivate User'
+														: 'Activate User'}
+											>
+												<Power class="h-3 w-3" />
+												<span>{u.isActive ? 'Deactivate' : 'Activate'}</span>
+											</button>
 										</div>
 									</td>
 								{/if}
@@ -459,7 +534,7 @@
 <EditEmailModal
 	open={showEditEmailModal}
 	user={editingEmailUser}
-	portal={props.portal}
+	portal={effectivePortal(editingEmailUser)}
 	onClose={() => (showEditEmailModal = false)}
 	onSaved={() => props.onRefresh?.()}
 />
@@ -471,3 +546,92 @@
 	onClose={() => (showEditTargetModal = false)}
 	onSaved={() => props.onRefresh?.()}
 />
+
+<!-- Change Password Modal -->
+<ResetPasswordModal
+	open={showResetPasswordModal}
+	user={resetPasswordUser}
+	portal={effectivePortal(resetPasswordUser)}
+	onClose={() => (showResetPasswordModal = false)}
+	onSaved={() => props.onRefresh?.()}
+/>
+
+<!-- Activate / Deactivate Confirmation Modal -->
+{#if statusConfirmUser}
+	<div
+		class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+		onclick={(e) => e.target === e.currentTarget && (statusConfirmUser = null)}
+		onkeydown={(e) => e.key === 'Escape' && (statusConfirmUser = null)}
+		tabindex="-1"
+		role="dialog"
+		aria-modal="true"
+	>
+		<div class="bg-card border border-border rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+			<div class="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/20">
+				<div class="flex items-center gap-2.5">
+					<div
+						class={[
+							'h-9 w-9 rounded-xl border flex items-center justify-center',
+							statusConfirmUser.isActive
+								? 'bg-rose-500/10 text-rose-600 border-rose-200/60'
+								: 'bg-emerald-500/10 text-emerald-600 border-emerald-200/60'
+						].join(' ')}
+					>
+						<Power class="h-4.5 w-4.5" />
+					</div>
+					<div>
+						<h2 class="text-sm font-bold text-foreground">
+							{statusConfirmUser.isActive ? 'Deactivate Staff User' : 'Activate Staff User'}
+						</h2>
+						<p class="text-[10px] text-muted-foreground font-mono">{statusConfirmUser.email}</p>
+					</div>
+				</div>
+				<button
+					type="button"
+					onclick={() => (statusConfirmUser = null)}
+					class="h-8 w-8 rounded-lg bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
+				>
+					<X class="h-4 w-4" />
+				</button>
+			</div>
+
+			<div class="p-6 space-y-4 text-xs">
+				<p class="text-muted-foreground leading-relaxed">
+					{#if statusConfirmUser.isActive}
+						Are you sure you want to deactivate <strong class="text-foreground">{statusConfirmUser.name}</strong>? They will immediately lose login access while all historical bookings, ledger entries, and payroll records remain intact.
+					{:else}
+						Reactivate <strong class="text-foreground">{statusConfirmUser.name}</strong> so they can sign back in to the portal?
+					{/if}
+				</p>
+
+				<div class="pt-3 border-t border-border flex items-center justify-end gap-2">
+					<button
+						type="button"
+						onclick={() => (statusConfirmUser = null)}
+						disabled={togglingStatusId === statusConfirmUser.id}
+						class="h-9 px-4 rounded-xl border border-border bg-background text-xs font-semibold text-foreground hover:bg-muted cursor-pointer disabled:opacity-60"
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						onclick={confirmToggleStatus}
+						disabled={togglingStatusId === statusConfirmUser.id}
+						class={[
+							'h-9 px-4 rounded-xl text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5',
+							statusConfirmUser.isActive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+						].join(' ')}
+					>
+						{#if togglingStatusId === statusConfirmUser.id}
+							<Loader2 class="h-3.5 w-3.5 animate-spin" />
+							<span>Updating...</span>
+						{:else}
+							<Power class="h-3.5 w-3.5" />
+							<span>{statusConfirmUser.isActive ? 'Confirm Deactivate' : 'Confirm Activate'}</span>
+						{/if}
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+{/if}

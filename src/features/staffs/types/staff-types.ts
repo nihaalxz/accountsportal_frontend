@@ -6,6 +6,7 @@ export interface StaffUserResponse {
 	email: string;
 	role: string;
 	isActive: boolean;
+	portal?: PortalType;
 	profilePicture?: string | null;
 	lastLoginAt?: string | null;
 	lastLoginIp?: string | null;
