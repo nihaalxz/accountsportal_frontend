@@ -29,7 +29,7 @@
 	import { previewDocument } from '$lib/utils/preview-document';
 	import { toast } from '$lib/stores/toast';
 	import { exportToCSV } from '$lib/utils/csv-exporter';
-	import { formatDateOnly, getBahrainDateString } from '$lib/formatters/date';
+	import { formatDateOnly, getBahrainDateString, parseDate } from '$lib/formatters/date';
 	import {
 		Wallet,
 		Search,
@@ -95,6 +95,44 @@
 	let supPage = $state(1);
 	let supPageSize = $state(20);
 
+	function toBahrainDateKey(value: string | Date | null | undefined): string {
+		const parsed = parseDate(value);
+		return parsed ? getBahrainDateString(parsed) : '';
+	}
+
+	function isWithinBahrainDateRange(
+		value: string | Date | null | undefined,
+		from: string,
+		to: string
+	): boolean {
+		if (!from && !to) return true;
+		const key = toBahrainDateKey(value);
+		if (!key) return false;
+		if (from && key < from) return false;
+		if (to && key > to) return false;
+		return true;
+	}
+
+	$effect(() => {
+		void statusFilter;
+		void categoryFilter;
+		void headerFilter;
+		void startDate;
+		void endDate;
+		void searchVal;
+		expPage = 1;
+	});
+
+	$effect(() => {
+		void supStatusFilter;
+		void supPurposeFilter;
+		void supSupplierFilter;
+		void supStartDate;
+		void supEndDate;
+		void supSearchVal;
+		supPage = 1;
+	});
+
 	let abortController: AbortController | null = null;
 
 	async function loadData() {
@@ -115,16 +153,18 @@
 				getBanks(abortController.signal).catch(() => [])
 			]);
 
-			expenses = (Array.isArray(expList) ? expList : []).sort(
-				(a, b) => new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime()
-			);
+			expenses = (Array.isArray(expList) ? expList : []).sort((a, b) => {
+				const dateDiff = (parseDate(b.expenseDate)?.getTime() ?? 0) - (parseDate(a.expenseDate)?.getTime() ?? 0);
+				if (dateDiff !== 0) return dateDiff;
+				return (parseDate(b.createdAt)?.getTime() ?? 0) - (parseDate(a.createdAt)?.getTime() ?? 0);
+			});
 			headers = Array.isArray(headersList) ? headersList : [];
 			summary = summaryData;
 
 			const rawSpList = Array.isArray(spList) ? spList : [];
 			supplierPayments = rawSpList
 				.filter(isTreasurySupplierPayment)
-				.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+				.sort((a, b) => (parseDate(b.createdAt)?.getTime() ?? 0) - (parseDate(a.createdAt)?.getTime() ?? 0));
 			suppliers = Array.isArray(supList) ? supList : [];
 			cashAccounts = Array.isArray(cashList) ? cashList : (cashList as any)?.items || [];
 			bankAccounts = Array.isArray(bankList) ? bankList : (bankList as any)?.items || [];
@@ -169,14 +209,8 @@
 			result = result.filter((e) => String(e.expenseCategoryId) === String(headerFilter));
 		}
 
-		if (startDate) {
-			const start = new Date(startDate).getTime();
-			result = result.filter((e) => new Date(e.expenseDate).getTime() >= start);
-		}
-
-		if (endDate) {
-			const end = new Date(endDate).getTime() + 86400000;
-			result = result.filter((e) => new Date(e.expenseDate).getTime() < end);
+		if (startDate || endDate) {
+			result = result.filter((e) => isWithinBahrainDateRange(e.expenseDate, startDate, endDate));
 		}
 
 		if (searchVal.trim() !== '') {
@@ -287,14 +321,8 @@
 			result = result.filter((p) => String(p.supplierId) === String(supSupplierFilter));
 		}
 
-		if (supStartDate) {
-			const start = new Date(supStartDate).getTime();
-			result = result.filter((p) => new Date(p.createdAt).getTime() >= start);
-		}
-
-		if (supEndDate) {
-			const end = new Date(supEndDate).getTime() + 86400000;
-			result = result.filter((p) => new Date(p.createdAt).getTime() < end);
+		if (supStartDate || supEndDate) {
+			result = result.filter((p) => isWithinBahrainDateRange(p.createdAt, supStartDate, supEndDate));
 		}
 
 		if (supSearchVal.trim() !== '') {
