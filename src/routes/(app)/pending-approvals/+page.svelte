@@ -11,7 +11,7 @@
 	import * as Alert from '$lib/components/ui/alert';
 	import * as Card from '$lib/components/ui/card';
 	import { addToast } from '$lib/stores/toast';
-	import { formatDateOnly, formatDateTime, getBahrainDateString, getBahrainPresetRanges } from '$lib/formatters/date';
+	import { formatDateOnly, formatDateTime, getBahrainDateString, getBahrainPresetRanges, parseDate } from '$lib/formatters/date';
 	import { approveExpense, rejectExpense, getExpenseHeaders } from '$features/expenses/api';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
@@ -58,6 +58,7 @@
 		ArrowRight,
 		ArrowDownLeft,
 		ArrowUpRight,
+		ArrowUpDown,
 		DollarSign,
 		Building,
 		CheckCheck,
@@ -248,7 +249,9 @@
 
 	// Filtering & Date Range State
 	type StatusScope = 'pending' | 'approved_today' | 'approved_all' | 'rejected_today' | 'rejected_all' | 'all';
+	type SortOrder = 'latest' | 'oldest';
 	let statusFilter = $state<StatusScope>('pending');
+	let sortOrder = $state<SortOrder>('latest');
 	let datePreset = $state<'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom'>('all');
 	let startDate = $state<string>('');
 	let endDate = $state<string>('');
@@ -352,6 +355,7 @@
 
 	function resetFilters() {
 		statusFilter = 'pending';
+		sortOrder = 'latest';
 		datePreset = 'all';
 		startDate = '';
 		endDate = '';
@@ -773,11 +777,34 @@
 		return text.toLowerCase().includes(needle);
 	}
 
+	function getTimestampMs(value: string | null | undefined): number {
+		if (!value) return 0;
+		const parsed = parseDate(value);
+		return parsed ? parsed.getTime() : 0;
+	}
+
+	function sortQueueItems<T extends { id?: number }>(
+		items: T[],
+		getDateStr: (item: T) => string | null | undefined
+	): T[] {
+		const dir = sortOrder === 'oldest' ? 1 : -1;
+		return items.slice().sort((a, b) => {
+			const diff = getTimestampMs(getDateStr(a)) - getTimestampMs(getDateStr(b));
+			if (diff !== 0) return diff * dir;
+			return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+		});
+	}
+
 	// Filtered items derivations (memoized via $derived.by)
 	const filteredApprovals = $derived.by(() => {
+		const useReviewedDate =
+			statusFilter === 'approved_today' ||
+			statusFilter === 'approved_all' ||
+			statusFilter === 'rejected_today' ||
+			statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingApprovals.filter((p) => {
+		const list = pendingApprovals.filter((p) => {
 			const dt = p.reviewedAt || p.submittedAt;
 			if (!isWithinDateRange(dt, todayStr)) return false;
 			if (needle) {
@@ -793,6 +820,7 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (p) => (useReviewedDate ? (p.reviewedAt || p.submittedAt) : p.submittedAt));
 	});
 
 	const filteredExpenses = $derived.by(() => {
@@ -800,7 +828,7 @@
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingExpenses.filter((e) => {
+		const list = pendingExpenses.filter((e) => {
 			// Exclude contra-transfer expenses — these are treasury movements and
 			// should only appear in the "Treasury Txns" tab, not "Payment Vouchers".
 			const cat = categoriesById.get(Number(e.expenseCategoryId));
@@ -829,6 +857,13 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (e) =>
+			useRejectedDate
+				? (e.rejectedAt || e.createdAt || e.expenseDate)
+				: useApprovedDate
+					? (e.approvedAt || e.createdAt || e.expenseDate)
+					: (e.createdAt || e.expenseDate)
+		);
 	});
 
 	const filteredTransactions = $derived.by(() => {
@@ -836,7 +871,7 @@
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingTransactions.filter((t) => {
+		const list = pendingTransactions.filter((t) => {
 			const txType = (t.transactionType || '').toLowerCase();
 			const refType = (t.referenceType || '').toLowerCase();
 			if (txType !== 'contra' && refType && EXCLUDED_TREASURY_TXN_REF_TYPES.has(refType)) {
@@ -869,13 +904,17 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (t) =>
+			useRejectedDate ? (t.rejectedAt || t.createdAt) : useApprovedDate ? (t.approvedAt || t.createdAt) : t.createdAt
+		);
 	});
 
 	const filteredJournals = $derived.by(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingJournals.filter((j) => {
+		const list = pendingJournals.filter((j) => {
 			const dt = useRejectedDate ? (j.approvedAt || j.updatedAt || j.createdAt) : (j.approvedAt || j.createdAt);
 			if (!isWithinDateRange(dt, todayStr)) return false;
 			if (needle) {
@@ -890,13 +929,17 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (j) =>
+			useRejectedDate ? (j.updatedAt || j.createdAt) : useApprovedDate ? (j.approvedAt || j.createdAt) : j.createdAt
+		);
 	});
 
 	const filteredPurchaseReturns = $derived.by(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingPurchaseReturns.filter((pr) => {
+		const list = pendingPurchaseReturns.filter((pr) => {
 			const dt = useRejectedDate ? (pr.rejectedAt || pr.requestedAt || pr.createdAt) : (pr.approvedAt || pr.requestedAt || pr.createdAt);
 			if (!isWithinDateRange(dt, todayStr)) return false;
 			if (needle) {
@@ -913,13 +956,21 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (pr) =>
+			useRejectedDate
+				? (pr.rejectedAt || pr.requestedAt || pr.createdAt)
+				: useApprovedDate
+					? (pr.approvedAt || pr.requestedAt || pr.createdAt)
+					: (pr.requestedAt || pr.createdAt)
+		);
 	});
 
 	const filteredSalesReturns = $derived.by(() => {
+		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingSalesReturns.filter((sr) => {
+		const list = pendingSalesReturns.filter((sr) => {
 			const dt = useRejectedDate ? (sr.rejectedAt || sr.requestedAt || sr.createdAt) : (sr.approvedAt || sr.requestedAt || sr.createdAt);
 			if (!isWithinDateRange(dt, todayStr)) return false;
 			if (needle) {
@@ -936,6 +987,13 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (sr) =>
+			useRejectedDate
+				? (sr.rejectedAt || sr.requestedAt || sr.createdAt)
+				: useApprovedDate
+					? (sr.approvedAt || sr.requestedAt || sr.createdAt)
+					: (sr.requestedAt || sr.createdAt)
+		);
 	});
 
 	const filteredSupplierSettlements = $derived.by(() => {
@@ -943,7 +1001,7 @@
 		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingSupplierSettlements.filter((s) => {
+		const list = pendingSupplierSettlements.filter((s) => {
 			if (useApprovedDate && !isMasterAccountantUserId(s.approvedByUserId)) {
 				return false;
 			}
@@ -970,6 +1028,13 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (s) =>
+			useRejectedDate
+				? (s.rejectedAt || s.requestedAt || s.createdAt)
+				: useApprovedDate
+					? (s.approvedAt || s.requestedAt || s.createdAt)
+					: (s.requestedAt || s.createdAt)
+		);
 	});
 
 	const filteredSalaryPayouts = $derived.by(() => {
@@ -980,7 +1045,7 @@
 			statusFilter === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
-		return pendingSalaryPayouts.filter((sp) => {
+		const list = pendingSalaryPayouts.filter((sp) => {
 			const dt = useUpdatedDate
 				? (sp.updatedAt || sp.paymentDate || sp.createdAt)
 				: (sp.paymentDate || sp.createdAt);
@@ -1000,6 +1065,9 @@
 			}
 			return true;
 		});
+		return sortQueueItems(list, (sp) =>
+			useUpdatedDate ? (sp.updatedAt || sp.createdAt || sp.paymentDate) : (sp.createdAt || sp.paymentDate)
+		);
 	});
 
 	// Visible keys derivation based on active tab and filtered results
@@ -2079,7 +2147,22 @@
 						class="h-8 text-xs px-2 border border-border rounded-lg bg-background text-foreground focus:outline-none cursor-pointer shadow-xs"
 					/>
 				</div>
-				{#if startDate || endDate || searchQuery || statusFilter !== 'pending' || datePreset !== 'all'}
+				<div class="flex items-center gap-1.5">
+					<label for="sort-order" class="text-[11px] text-muted-foreground font-semibold flex items-center gap-1 whitespace-nowrap">
+						<ArrowUpDown class="h-3 w-3 text-primary" />
+						<span>Sort:</span>
+					</label>
+					<select
+						id="sort-order"
+						bind:value={sortOrder}
+						onchange={() => (displayLimit = 30)}
+						class="h-8 min-w-[120px] rounded-lg border border-border bg-background px-2 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+					>
+						<option value="latest">Latest First</option>
+						<option value="oldest">Oldest First</option>
+					</select>
+				</div>
+				{#if startDate || endDate || searchQuery || statusFilter !== 'pending' || datePreset !== 'all' || sortOrder !== 'latest'}
 					<Button
 						variant="ghost"
 						size="sm"
