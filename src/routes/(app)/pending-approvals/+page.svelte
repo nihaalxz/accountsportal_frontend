@@ -783,11 +783,63 @@
 		return parsed ? parsed.getTime() : 0;
 	}
 
+	type UnifiedFeedKind =
+		| 'salary_payout'
+		| 'approval'
+		| 'expense'
+		| 'transaction'
+		| 'journal'
+		| 'supplier_settlement'
+		| 'purchase_return'
+		| 'sales_return';
+
+	type UnifiedFeedEntry =
+		| { key: string; kind: 'salary_payout'; item: SalaryPayment; sortMs: number; id: number }
+		| { key: string; kind: 'approval'; item: PendingApprovalItem; sortMs: number; id: number }
+		| { key: string; kind: 'expense'; item: PendingExpenseItem; sortMs: number; id: number }
+		| { key: string; kind: 'transaction'; item: PendingTransactionItem; sortMs: number; id: number }
+		| { key: string; kind: 'journal'; item: PendingJournalItem; sortMs: number; id: number }
+		| { key: string; kind: 'supplier_settlement'; item: PendingSupplierSettlementItem; sortMs: number; id: number }
+		| { key: string; kind: 'purchase_return'; item: any; sortMs: number; id: number }
+		| { key: string; kind: 'sales_return'; item: any; sortMs: number; id: number };
+
+	function getItemSortTimestamp(kind: UnifiedFeedKind, item: any, scope: StatusScope): string | null | undefined {
+		const isApproved = scope === 'approved_today' || scope === 'approved_all';
+		const isRejected = scope === 'rejected_today' || scope === 'rejected_all';
+		const isReviewed = isApproved || isRejected;
+
+		switch (kind) {
+			case 'approval':
+				return isReviewed ? (item.reviewedAt || item.submittedAt) : item.submittedAt;
+			case 'salary_payout':
+				return isReviewed ? (item.updatedAt || item.createdAt || item.paymentDate) : (item.createdAt || item.paymentDate);
+			case 'expense':
+				return isRejected
+					? (item.rejectedAt || item.createdAt || item.expenseDate)
+					: isApproved
+						? (item.approvedAt || item.createdAt || item.expenseDate)
+						: (item.createdAt || item.expenseDate);
+			case 'transaction':
+				return isRejected ? (item.rejectedAt || item.createdAt) : isApproved ? (item.approvedAt || item.createdAt) : item.createdAt;
+			case 'journal':
+				return isRejected ? (item.updatedAt || item.createdAt) : isApproved ? (item.approvedAt || item.createdAt) : item.createdAt;
+			case 'supplier_settlement':
+			case 'purchase_return':
+			case 'sales_return':
+				return isRejected
+					? (item.rejectedAt || item.requestedAt || item.createdAt)
+					: isApproved
+						? (item.approvedAt || item.requestedAt || item.createdAt)
+						: (item.requestedAt || item.createdAt);
+		}
+	}
+
 	function sortQueueItems<T extends { id?: number }>(
 		items: T[],
-		getDateStr: (item: T) => string | null | undefined
+		getDateStr: (item: T) => string | null | undefined,
+		order: SortOrder
 	): T[] {
-		const dir = sortOrder === 'oldest' ? 1 : -1;
+		const dir = order === 'oldest' ? 1 : -1;
 		return items.slice().sort((a, b) => {
 			const diff = getTimestampMs(getDateStr(a)) - getTimestampMs(getDateStr(b));
 			if (diff !== 0) return diff * dir;
@@ -797,11 +849,8 @@
 
 	// Filtered items derivations (memoized via $derived.by)
 	const filteredApprovals = $derived.by(() => {
-		const useReviewedDate =
-			statusFilter === 'approved_today' ||
-			statusFilter === 'approved_all' ||
-			statusFilter === 'rejected_today' ||
-			statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingApprovals.filter((p) => {
@@ -820,12 +869,14 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (p) => (useReviewedDate ? (p.reviewedAt || p.submittedAt) : p.submittedAt));
+		return sortQueueItems(list, (p) => getItemSortTimestamp('approval', p, scope), order);
 	});
 
 	const filteredExpenses = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useApprovedDate = scope === 'approved_today' || scope === 'approved_all';
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingExpenses.filter((e) => {
@@ -857,18 +908,14 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (e) =>
-			useRejectedDate
-				? (e.rejectedAt || e.createdAt || e.expenseDate)
-				: useApprovedDate
-					? (e.approvedAt || e.createdAt || e.expenseDate)
-					: (e.createdAt || e.expenseDate)
-		);
+		return sortQueueItems(list, (e) => getItemSortTimestamp('expense', e, scope), order);
 	});
 
 	const filteredTransactions = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useApprovedDate = scope === 'approved_today' || scope === 'approved_all';
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingTransactions.filter((t) => {
@@ -904,14 +951,13 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (t) =>
-			useRejectedDate ? (t.rejectedAt || t.createdAt) : useApprovedDate ? (t.approvedAt || t.createdAt) : t.createdAt
-		);
+		return sortQueueItems(list, (t) => getItemSortTimestamp('transaction', t, scope), order);
 	});
 
 	const filteredJournals = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingJournals.filter((j) => {
@@ -929,14 +975,13 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (j) =>
-			useRejectedDate ? (j.updatedAt || j.createdAt) : useApprovedDate ? (j.approvedAt || j.createdAt) : j.createdAt
-		);
+		return sortQueueItems(list, (j) => getItemSortTimestamp('journal', j, scope), order);
 	});
 
 	const filteredPurchaseReturns = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingPurchaseReturns.filter((pr) => {
@@ -956,18 +1001,13 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (pr) =>
-			useRejectedDate
-				? (pr.rejectedAt || pr.requestedAt || pr.createdAt)
-				: useApprovedDate
-					? (pr.approvedAt || pr.requestedAt || pr.createdAt)
-					: (pr.requestedAt || pr.createdAt)
-		);
+		return sortQueueItems(list, (pr) => getItemSortTimestamp('purchase_return', pr, scope), order);
 	});
 
 	const filteredSalesReturns = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingSalesReturns.filter((sr) => {
@@ -987,18 +1027,14 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (sr) =>
-			useRejectedDate
-				? (sr.rejectedAt || sr.requestedAt || sr.createdAt)
-				: useApprovedDate
-					? (sr.approvedAt || sr.requestedAt || sr.createdAt)
-					: (sr.requestedAt || sr.createdAt)
-		);
+		return sortQueueItems(list, (sr) => getItemSortTimestamp('sales_return', sr, scope), order);
 	});
 
 	const filteredSupplierSettlements = $derived.by(() => {
-		const useApprovedDate = statusFilter === 'approved_today' || statusFilter === 'approved_all';
-		const useRejectedDate = statusFilter === 'rejected_today' || statusFilter === 'rejected_all';
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useApprovedDate = scope === 'approved_today' || scope === 'approved_all';
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingSupplierSettlements.filter((s) => {
@@ -1028,21 +1064,17 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (s) =>
-			useRejectedDate
-				? (s.rejectedAt || s.requestedAt || s.createdAt)
-				: useApprovedDate
-					? (s.approvedAt || s.requestedAt || s.createdAt)
-					: (s.requestedAt || s.createdAt)
-		);
+		return sortQueueItems(list, (s) => getItemSortTimestamp('supplier_settlement', s, scope), order);
 	});
 
 	const filteredSalaryPayouts = $derived.by(() => {
+		const order = sortOrder;
+		const scope = statusFilter;
 		const useUpdatedDate =
-			statusFilter === 'approved_today' ||
-			statusFilter === 'approved_all' ||
-			statusFilter === 'rejected_today' ||
-			statusFilter === 'rejected_all';
+			scope === 'approved_today' ||
+			scope === 'approved_all' ||
+			scope === 'rejected_today' ||
+			scope === 'rejected_all';
 		const needle = debouncedSearchQuery.trim().toLowerCase();
 		const todayStr = getTodayDateString();
 		const list = pendingSalaryPayouts.filter((sp) => {
@@ -1065,9 +1097,90 @@
 			}
 			return true;
 		});
-		return sortQueueItems(list, (sp) =>
-			useUpdatedDate ? (sp.updatedAt || sp.createdAt || sp.paymentDate) : (sp.createdAt || sp.paymentDate)
-		);
+		return sortQueueItems(list, (sp) => getItemSortTimestamp('salary_payout', sp, scope), order);
+	});
+
+	const tabFilteredApprovals = $derived.by(() => {
+		if (activeTab === 'all') return filteredApprovals;
+		return filteredApprovals.filter((p) => {
+			const type = (p.entityType || '').toLowerCase();
+			if (activeTab === 'headers') return type === 'payment_header' || type === 'account_category' || type === 'expense_header';
+			if (activeTab === 'agents') return type === 'agent';
+			if (activeTab === 'suppliers') return type === 'supplier';
+			if (activeTab === 'banks') return type === 'bank';
+			if (activeTab === 'accounts') return type === 'account';
+			return false;
+		});
+	});
+
+	const unifiedAllFeed = $derived.by<UnifiedFeedEntry[]>(() => {
+		const order = sortOrder;
+		const scope = statusFilter;
+		const dir = order === 'oldest' ? 1 : -1;
+		const entries: UnifiedFeedEntry[] = [
+			...filteredSalaryPayouts.map((item) => ({
+				key: `salary_payout-${item.id}`,
+				kind: 'salary_payout' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('salary_payout', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredApprovals.map((item) => ({
+				key: `approval-${item.id}`,
+				kind: 'approval' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('approval', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredExpenses.map((item) => ({
+				key: `expense-${item.id}`,
+				kind: 'expense' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('expense', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredTransactions.map((item) => ({
+				key: `txn-${item.id}`,
+				kind: 'transaction' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('transaction', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredJournals.map((item) => ({
+				key: `journal-${item.id}`,
+				kind: 'journal' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('journal', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredSupplierSettlements.map((item) => ({
+				key: `supplier_settlement-${item.id}`,
+				kind: 'supplier_settlement' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('supplier_settlement', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredPurchaseReturns.map((item) => ({
+				key: `purchase_return-${item.id}`,
+				kind: 'purchase_return' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('purchase_return', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredSalesReturns.map((item) => ({
+				key: `sales_return-${item.id}`,
+				kind: 'sales_return' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('sales_return', item, scope)),
+				id: Number(item.id) || 0
+			}))
+		];
+
+		return entries.sort((a, b) => {
+			const diff = a.sortMs - b.sortMs;
+			if (diff !== 0) return diff * dir;
+			return (a.id - b.id) * dir;
+		});
 	});
 
 	// Visible keys derivation based on active tab and filtered results
@@ -1226,16 +1339,18 @@
 		activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts'
 	);
 
-	const hasMoreItemsToDisplay = $derived.by(() =>
-		((activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts.length > displayLimit) ||
-		(visibleApprovalTabs && filteredApprovals.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'expenses') && filteredExpenses.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'transactions') && filteredTransactions.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'journals') && filteredJournals.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'supplier_settlements') && filteredSupplierSettlements.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'purchase_returns') && filteredPurchaseReturns.length > displayLimit) ||
-		((activeTab === 'all' || activeTab === 'sales_returns') && filteredSalesReturns.length > displayLimit)
-	);
+	const hasMoreItemsToDisplay = $derived.by(() => {
+		if (activeTab === 'all') return unifiedAllFeed.length > displayLimit;
+		if (activeTab === 'salary_payouts') return filteredSalaryPayouts.length > displayLimit;
+		if (visibleApprovalTabs) return tabFilteredApprovals.length > displayLimit;
+		if (activeTab === 'expenses') return filteredExpenses.length > displayLimit;
+		if (activeTab === 'transactions') return filteredTransactions.length > displayLimit;
+		if (activeTab === 'journals') return filteredJournals.length > displayLimit;
+		if (activeTab === 'supplier_settlements') return filteredSupplierSettlements.length > displayLimit;
+		if (activeTab === 'purchase_returns') return filteredPurchaseReturns.length > displayLimit;
+		if (activeTab === 'sales_returns') return filteredSalesReturns.length > displayLimit;
+		return false;
+	});
 
 	const categoryTabs = $derived([
 		{ id: 'all', label: 'All Categories', icon: ListChecks, iconColor: '', count: counts.total, wide: true },
@@ -2154,8 +2269,11 @@
 					</label>
 					<select
 						id="sort-order"
-						bind:value={sortOrder}
-						onchange={() => (displayLimit = 30)}
+						value={sortOrder}
+						onchange={(e) => {
+							sortOrder = e.currentTarget.value as SortOrder;
+							displayLimit = 30;
+						}}
 						class="h-8 min-w-[120px] rounded-lg border border-border bg-background px-2 text-xs font-semibold text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
 					>
 						<option value="latest">Latest First</option>
@@ -2332,25 +2450,7 @@
 		</div>
 	{:else}
 		<div class="space-y-2.5">
-			<!-- 0. Dedicated Section: Salary Payouts (HR -> Accountant Account Assignment -> Master Approval) -->
-			{#if (activeTab === 'all' || activeTab === 'salary_payouts') && filteredSalaryPayouts.length > 0}
-				<div class="space-y-2">
-					<div class="flex items-center justify-between px-1">
-						<div class="flex items-center gap-2">
-							<Users class="h-4 w-4 text-violet-600" />
-							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-								Salary Payouts Queue ({filteredSalaryPayouts.length})
-							</h2>
-						</div>
-						<a
-							href="/payroll/payout-requests"
-							class="text-[11px] font-semibold text-primary hover:underline"
-						>
-							Open Full Payroll Queue &rarr;
-						</a>
-					</div>
-
-					{#each filteredSalaryPayouts.slice(0, displayLimit) as payout (payout.id)}
+			{#snippet salaryPayoutCard(payout: SalaryPayment)}
 						{@const itemKey = `salary_payout-${payout.id}`}
 						{@const isSelected = selectedKeys.includes(itemKey)}
 						{@const needsAccount = payout.status === 'PendingAccount'}
@@ -2482,24 +2582,18 @@
 								</div>
 							{/if}
 						</div>
-					{/each}
-				</div>
-			{/if}
+			{/snippet}
 
-			<!-- 1. Pending Entity Registrations & Headers -->
-			{#if activeTab === 'all' || activeTab === 'headers' || activeTab === 'agents' || activeTab === 'suppliers' || activeTab === 'banks' || activeTab === 'accounts'}
-				{#each filteredApprovals.slice(0, displayLimit) as item (item.id)}
+			{#snippet approvalCard(item: PendingApprovalItem)}
 					{@const type = (item.entityType || '').toLowerCase()}
 					{@const isHeader = type === 'payment_header' || type === 'account_category' || type === 'expense_header'}
 					{@const isAgent = type === 'agent'}
 					{@const isSupplier = type === 'supplier'}
 					{@const isBank = type === 'bank'}
 					{@const isAccount = type === 'account'}
-
-					{#if activeTab === 'all' || (activeTab === 'headers' && isHeader) || (activeTab === 'agents' && isAgent) || (activeTab === 'suppliers' && isSupplier) || (activeTab === 'banks' && isBank) || (activeTab === 'accounts' && isAccount)}
-						{@const payload = parsePayload(item)}
-						{@const itemKey = `approval-${item.id}`}
-						{@const isSelected = selectedKeys.includes(itemKey)}
+					{@const payload = parsePayload(item)}
+					{@const itemKey = `approval-${item.id}`}
+					{@const isSelected = selectedKeys.includes(itemKey)}
 						
 						<div class={[
 							'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
@@ -2679,13 +2773,9 @@
 								</div>
 							{/if}
 						</div>
-					{/if}
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 2. Pending Payment Vouchers (Expenses) -->
-			{#if activeTab === 'all' || activeTab === 'expenses'}
-				{#each filteredExpenses.slice(0, displayLimit) as expense (expense.id)}
+			{#snippet expenseCard(expense: PendingExpenseItem)}
 					{@const itemKey = `expense-${expense.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					
@@ -2793,12 +2883,9 @@
 							</div>
 						{/if}
 					</div>
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 3. Pending Financial Transactions -->
-			{#if activeTab === 'all' || activeTab === 'transactions'}
-				{#each filteredTransactions.slice(0, displayLimit) as txn (txn.id)}
+			{#snippet transactionCard(txn: PendingTransactionItem)}
 					{@const itemKey = `txn-${txn.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					{@const isContra = (txn.transactionType || '').toLowerCase() === 'contra'}
@@ -2915,12 +3002,9 @@
 							</div>
 						{/if}
 					</div>
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 4. Pending Party Transfer Journals -->
-			{#if activeTab === 'all' || activeTab === 'journals'}
-				{#each filteredJournals.slice(0, displayLimit) as journal (journal.id)}
+			{#snippet journalCard(journal: PendingJournalItem)}
 					{@const itemKey = `journal-${journal.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -3040,12 +3124,9 @@
 							</div>
 						{/if}
 					</div>
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 4b. Pending Supplier Deposits & Credit Settlements (Treasury Only) -->
-			{#if activeTab === 'all' || activeTab === 'supplier_settlements'}
-				{#each filteredSupplierSettlements.slice(0, displayLimit) as item (item.id)}
+			{#snippet supplierSettlementCard(item: PendingSupplierSettlementItem)}
 					{@const itemKey = `supplier_settlement-${item.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 					{@const st = (item.serviceType || '').toLowerCase()}
@@ -3174,12 +3255,9 @@
 							</div>
 						{/if}
 					</div>
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 5. Pending Purchase Returns -->
-			{#if activeTab === 'all' || activeTab === 'purchase_returns'}
-				{#each filteredPurchaseReturns.slice(0, displayLimit) as pr (pr.id)}
+			{#snippet purchaseReturnCard(pr: any)}
 					{@const itemKey = `purchase_return-${pr.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -3287,12 +3365,9 @@
 							</div>
 						{/if}
 					</div>
-				{/each}
-			{/if}
+			{/snippet}
 
-			<!-- 6. Pending Sales Returns -->
-			{#if activeTab === 'all' || activeTab === 'sales_returns'}
-				{#each filteredSalesReturns.slice(0, displayLimit) as sr (sr.id)}
+			{#snippet salesReturnCard(sr: any)}
 					{@const itemKey = `sales_return-${sr.id}`}
 					{@const isSelected = selectedKeys.includes(itemKey)}
 
@@ -3400,8 +3475,77 @@
 					</div>
 				{/if}
 			</div>
-		{/each}
-	{/if}
+			{/snippet}
+
+			{#if activeTab === 'all'}
+				{#each unifiedAllFeed.slice(0, displayLimit) as entry (entry.key)}
+					{#if entry.kind === 'salary_payout'}
+						{@render salaryPayoutCard(entry.item)}
+					{:else if entry.kind === 'approval'}
+						{@render approvalCard(entry.item)}
+					{:else if entry.kind === 'expense'}
+						{@render expenseCard(entry.item)}
+					{:else if entry.kind === 'transaction'}
+						{@render transactionCard(entry.item)}
+					{:else if entry.kind === 'journal'}
+						{@render journalCard(entry.item)}
+					{:else if entry.kind === 'supplier_settlement'}
+						{@render supplierSettlementCard(entry.item)}
+					{:else if entry.kind === 'purchase_return'}
+						{@render purchaseReturnCard(entry.item)}
+					{:else if entry.kind === 'sales_return'}
+						{@render salesReturnCard(entry.item)}
+					{/if}
+				{/each}
+			{:else if activeTab === 'salary_payouts' && filteredSalaryPayouts.length > 0}
+				<div class="space-y-2">
+					<div class="flex items-center justify-between px-1">
+						<div class="flex items-center gap-2">
+							<Users class="h-4 w-4 text-violet-600" />
+							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+								Salary Payouts Queue ({filteredSalaryPayouts.length})
+							</h2>
+						</div>
+						<a
+							href="/payroll/payout-requests"
+							class="text-[11px] font-semibold text-primary hover:underline"
+						>
+							Open Full Payroll Queue &rarr;
+						</a>
+					</div>
+					{#each filteredSalaryPayouts.slice(0, displayLimit) as payout (payout.id)}
+						{@render salaryPayoutCard(payout)}
+					{/each}
+				</div>
+			{:else if visibleApprovalTabs}
+				{#each tabFilteredApprovals.slice(0, displayLimit) as item (item.id)}
+					{@render approvalCard(item)}
+				{/each}
+			{:else if activeTab === 'expenses'}
+				{#each filteredExpenses.slice(0, displayLimit) as expense (expense.id)}
+					{@render expenseCard(expense)}
+				{/each}
+			{:else if activeTab === 'transactions'}
+				{#each filteredTransactions.slice(0, displayLimit) as txn (txn.id)}
+					{@render transactionCard(txn)}
+				{/each}
+			{:else if activeTab === 'journals'}
+				{#each filteredJournals.slice(0, displayLimit) as journal (journal.id)}
+					{@render journalCard(journal)}
+				{/each}
+			{:else if activeTab === 'supplier_settlements'}
+				{#each filteredSupplierSettlements.slice(0, displayLimit) as item (item.id)}
+					{@render supplierSettlementCard(item)}
+				{/each}
+			{:else if activeTab === 'purchase_returns'}
+				{#each filteredPurchaseReturns.slice(0, displayLimit) as pr (pr.id)}
+					{@render purchaseReturnCard(pr)}
+				{/each}
+			{:else if activeTab === 'sales_returns'}
+				{#each filteredSalesReturns.slice(0, displayLimit) as sr (sr.id)}
+					{@render salesReturnCard(sr)}
+				{/each}
+			{/if}
 
 			{#if hasMoreItemsToDisplay}
 				<div class="flex justify-center pt-2">
@@ -3411,7 +3555,7 @@
 						onclick={() => (displayLimit += 30)}
 						class="h-9 px-5 rounded-xl text-xs font-semibold cursor-pointer shadow-xs"
 					>
-						Show More (+30 per section)
+						Show More (+30)
 					</Button>
 				</div>
 			{/if}
