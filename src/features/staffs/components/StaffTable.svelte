@@ -24,7 +24,6 @@
 	}>();
 
 	let searchQuery = $state('');
-	let statusFilter = $state<'all' | 'active' | 'inactive'>('all');
 	let portalFilter = $state<'all' | PortalType>('all');
 	let roleFilter = $state<string>('all');
 	let currentPage = $state(1);
@@ -53,27 +52,27 @@
 	// Reset page on filter changes
 	$effect(() => {
 		const _q = searchQuery;
-		const _s = statusFilter;
 		const _p = portalFilter;
 		const _r = roleFilter;
 		currentPage = 1;
 	});
 
+	const baseUsers = $derived.by(() => {
+		const raw: StaffUserResponse[] = props.users || [];
+		return props.portal === 'deactivated'
+			? raw.filter((u: StaffUserResponse) => !u.isActive)
+			: raw.filter((u: StaffUserResponse) => u.isActive);
+	});
+
 	const filteredUsers = $derived.by(() => {
-		let list: StaffUserResponse[] = props.users || [];
+		let list: StaffUserResponse[] = baseUsers;
 
 		if (props.portal === 'deactivated') {
-			list = list.filter((u: StaffUserResponse) => !u.isActive);
 			if (portalFilter !== 'all') {
 				list = list.filter((u: StaffUserResponse) => effectivePortal(u) === portalFilter);
 			}
-		} else {
-			if (statusFilter === 'active') list = list.filter((u: StaffUserResponse) => u.isActive);
-			else if (statusFilter === 'inactive') list = list.filter((u: StaffUserResponse) => !u.isActive);
-
-			if (props.portal === 'operational' && roleFilter !== 'all') {
-				list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
-			}
+		} else if (props.portal === 'operational' && roleFilter !== 'all') {
+			list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
 		}
 
 		if (searchQuery.trim()) {
@@ -211,15 +210,6 @@
 					<option value="operational">Operational</option>
 					<option value="hr">HR</option>
 				</select>
-			{:else}
-				<select
-					bind:value={statusFilter}
-					class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
-				>
-					<option value="all">All Status</option>
-					<option value="active">Active Only</option>
-					<option value="inactive">Inactive Only</option>
-				</select>
 			{/if}
 
 			{#if props.portal === 'operational'}
@@ -237,7 +227,7 @@
 
 		<div class="flex items-center justify-between sm:justify-end gap-3">
 			<span class="text-xs text-muted-foreground font-medium">
-				Showing <strong class="text-foreground">{filteredUsers.length}</strong> of <strong class="text-foreground">{props.users?.length ?? 0}</strong> staff
+				Showing <strong class="text-foreground">{filteredUsers.length}</strong> of <strong class="text-foreground">{baseUsers.length}</strong> {props.portal === 'deactivated' ? 'deactivated' : 'active'} staff
 			</span>
 
 			{#if props.onRefresh}
@@ -271,7 +261,13 @@
 			{/if}
 		</div>
 	{:else if filteredUsers.length === 0}
-		<EmptyStaffState message={searchQuery ? 'No staff members match your search filter.' : `No ${props.portal} staff records found.`} />
+		<EmptyStaffState
+			message={searchQuery
+				? 'No staff members match your search filter.'
+				: props.portal === 'deactivated'
+					? 'No deactivated users found.'
+					: `No active ${props.portal} staff records found.`}
+		/>
 	{:else}
 		<div class="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
 			<div class="overflow-x-auto">

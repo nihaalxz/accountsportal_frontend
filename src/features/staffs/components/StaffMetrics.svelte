@@ -36,13 +36,19 @@
 		</div>
 	</div>
 
-	<div class="bg-card border border-border rounded-2xl p-4 shadow-sm flex items-center justify-between">
+	<a
+		href="/staffs/deactivated"
+		class="bg-card border border-border rounded-2xl p-4 shadow-sm flex items-center justify-between hover:border-rose-400/50 transition-colors group"
+		title="View deactivated users in the Deactivated Users tab"
+	>
 		<div>
-			<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Inactive Staff</span>
+			<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-rose-600 transition-colors">
+				Inactive Staff
+			</span>
 			<p class="text-2xl font-black text-slate-500 font-mono mt-0.5">{inactiveCount}</p>
 		</div>
 		<div class="h-10 w-10 rounded-xl bg-slate-500/10 flex items-center justify-center">
 			<ShieldCheck class="h-5 w-5 text-slate-500" />
 		</div>
-	</div>
+	</a>
 </div>

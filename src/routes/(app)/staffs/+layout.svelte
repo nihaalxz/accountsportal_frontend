@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, UserPlus, ShieldAlert, UserX } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
@@ -6,6 +7,12 @@
 	import CreateStaffModal from '$features/staffs/components/CreateStaffModal.svelte';
 
 	let { children } = $props();
+
+	onMount(() => {
+		if (hasRole('master_accountant')) {
+			staffsStore.loadAllPortals();
+		}
+	});
 
 	let showCreateModal = $state(false);
 	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational' | 'hr'>(
