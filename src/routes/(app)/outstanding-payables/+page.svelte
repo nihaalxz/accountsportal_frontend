@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { IS_DEV } from '$lib/config';
-	import OutstandingPayablesComingSoon from '$features/outstanding-payables/OutstandingPayablesComingSoon.svelte';
 	import {
 		getOutstandingPayablesOverview,
 		upsertOutstandingPayable,
@@ -60,7 +58,7 @@
 	// Set / Edit Schedule Modal
 	let showProfileModal = $state(false);
 	let activeItem = $state<OutstandingPayableItem | null>(null);
-	let profType = $state('Tamkeen');
+	let profType = $state('EMI');
 	let profDue = $state('');
 	let profOpeningPaid = $state('0');
 	let profInstallment = $state('');
@@ -81,7 +79,7 @@
 	// Pay Modal
 	let showPayModal = $state(false);
 	let payAmount = $state('');
-	let payMethod = $state<'cash' | 'bank_transfer' | 'bank'>('bank_transfer');
+	let payMethod = $state<'cash' | 'bank'>('bank');
 	let payAccountId = $state('');
 	let payBankId = $state('');
 	let payDate = $state(getBahrainDateString());
@@ -129,10 +127,6 @@
 	}
 
 	onMount(() => {
-		if (!IS_DEV) {
-			loading = false;
-			return;
-		}
 		loadData();
 		return () => abortController?.abort();
 	});
@@ -278,7 +272,7 @@
 					? item.balanceLeft
 					: 0;
 		payAmount = suggested > 0 ? suggested.toFixed(3) : '';
-		payMethod = banks.length > 0 ? 'bank_transfer' : 'cash';
+		payMethod = banks.length > 0 ? 'bank' : 'cash';
 		if (!payBankId && banks[0]) payBankId = String(banks[0].id);
 		if (!payAccountId && cashAccounts[0]) payAccountId = String(cashAccounts[0].id);
 		payDate = getBahrainDateString();
@@ -310,7 +304,7 @@
 			toast.error('Please select a Cash Account.');
 			return;
 		}
-		if ((payMethod === 'bank' || payMethod === 'bank_transfer') && !payBankId) {
+		if (payMethod === 'bank' && !payBankId) {
 			toast.error('Please select a Bank Account.');
 			return;
 		}
@@ -386,9 +380,6 @@
 	<title>Outstanding Payables — Accounts Portal</title>
 </svelte:head>
 
-{#if !IS_DEV}
-	<OutstandingPayablesComingSoon />
-{:else}
 <div class="space-y-6">
 	<!-- Header -->
 	<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -398,7 +389,7 @@
 				<span>Outstanding Payables</span>
 			</h1>
 			<p class="text-xs text-muted-foreground mt-0.5">
-				Track external obligations linked to your <strong>Liability</strong> bucket headers (Tamkeen, EMIs, Loans) — Due Amount, Paid, Pending, and Balance Left to Pay.
+				Track external obligations linked to your <strong>Liability</strong> bucket headers (EMIs, Loans, Credit Facilities) — Due Amount, Paid, Pending, and Balance Left to Pay.
 			</p>
 		</div>
 
@@ -472,7 +463,6 @@
 			class="h-9 bg-background border border-border rounded-xl px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20"
 		>
 			<option value="all">All Types</option>
-			<option value="Tamkeen">Tamkeen</option>
 			<option value="EMI">EMI</option>
 			<option value="Loan">Loan</option>
 			<option value="Credit Facility">Credit Facility</option>
@@ -516,7 +506,7 @@
 	{:else if items.length === 0}
 		<EmptyState
 			title="No Liability headers found"
-			description="Create a category under the 'Liability' bucket (e.g. Tamkeen, Loan, Car EMI) to start tracking due amounts and balances left."
+			description="Create a category under the 'Liability' bucket (e.g. Loan, Car EMI, Credit Facility) to start tracking due amounts and balances left."
 			actionLabel="Create Liability Header"
 			actionClick={() => goto('/payments/expenses/create-header?bucket=Liability')}
 		/>
@@ -597,20 +587,6 @@
 								<td class="p-4 text-right">
 									<div class="flex items-center justify-end gap-1.5 whitespace-nowrap">
 										<Button
-											variant="outline"
-											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
-											onclick={() => openProfileModal(item)}
-										>
-											{item.hasScheduleConfigured ? 'Edit Schedule' : 'Set Due'}
-										</Button>
-										<Button
-											variant="outline"
-											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
-											onclick={() => openAdjustModal(item)}
-										>
-											<SlidersHorizontal class="h-3 w-3 mr-1 shrink-0" /> Adjust
-										</Button>
-										<Button
 											class="h-7 px-2.5 text-[11px] rounded-lg cursor-pointer whitespace-nowrap"
 											disabled={item.totalDueAmount > 0 && item.balanceLeft <= 0}
 											onclick={() => openPayModal(item)}
@@ -655,7 +631,6 @@
 					<div class="space-y-1">
 						<label for="profType" class="font-semibold text-muted-foreground">Payable Type</label>
 						<select id="profType" bind:value={profType} class="h-9 w-full bg-background border border-border rounded-xl px-2.5 text-xs">
-							<option value="Tamkeen">Tamkeen</option>
 							<option value="EMI">EMI</option>
 							<option value="Loan">Loan</option>
 							<option value="Credit Facility">Credit Facility</option>
@@ -706,7 +681,7 @@
 				{#if activeItem.totalDueAmount !== (parseFloat(profDue || '0') || 0)}
 					<div class="space-y-1">
 						<label for="profReason" class="font-semibold text-muted-foreground">Reason for Due Amount Change</label>
-						<input id="profReason" type="text" bind:value={profReason} placeholder="e.g. Initial Tamkeen facility setup" class="h-9 w-full bg-background border border-border rounded-xl px-3 text-xs" />
+						<input id="profReason" type="text" bind:value={profReason} placeholder="e.g. Initial EMI / loan facility setup" class="h-9 w-full bg-background border border-border rounded-xl px-3 text-xs" />
 					</div>
 				{/if}
 
@@ -833,9 +808,8 @@
 
 				<div class="space-y-1.5">
 					<span class="font-semibold text-muted-foreground block">Pay From *</span>
-					<div class="grid grid-cols-3 gap-2">
-						<button type="button" onclick={() => (payMethod = 'bank_transfer')} class="h-9 rounded-xl border text-xs font-semibold cursor-pointer {payMethod === 'bank_transfer' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground'}">Bank Transfer</button>
-						<button type="button" onclick={() => (payMethod = 'bank')} class="h-9 rounded-xl border text-xs font-semibold cursor-pointer {payMethod === 'bank' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground'}">Bank / Card</button>
+					<div class="grid grid-cols-2 gap-2">
+						<button type="button" onclick={() => (payMethod = 'bank')} class="h-9 rounded-xl border text-xs font-semibold cursor-pointer {payMethod === 'bank' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground'}">Bank Transfer</button>
 						<button type="button" onclick={() => (payMethod = 'cash')} class="h-9 rounded-xl border text-xs font-semibold cursor-pointer {payMethod === 'cash' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground'}">Cash Account</button>
 					</div>
 				</div>
@@ -885,5 +859,4 @@
 			</form>
 		</div>
 	</div>
-{/if}
 {/if}

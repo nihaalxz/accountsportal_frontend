@@ -39,7 +39,8 @@
 
 	// Optional initial Liability payable schedule setup
 	let configurePayableSchedule = $state(false);
-	let payableType = $state('Other');
+	let payableType = $state('EMI');
+	let customPayableType = $state('');
 	let totalDueAmount = $state('');
 	let openingPaidAmount = $state('');
 	let installmentAmount = $state('');
@@ -178,8 +179,11 @@
 				return;
 			}
 
+			const resolvedPayableType =
+				payableType === 'Other' ? customPayableType.trim() || 'Other' : payableType;
+
 			payableSetup = {
-				payableType,
+				payableType: resolvedPayableType,
 				totalDueAmount: parsedDue,
 				openingPaidAmount: parsedOpening,
 				installmentAmount: parsedInstallment && parsedInstallment > 0 ? parsedInstallment : null,
@@ -201,6 +205,7 @@
 			addToast(`Payment Category '${name.trim()}' submitted / created successfully.`, 'success');
 			name = '';
 			description = '';
+			customPayableType = '';
 			totalDueAmount = '';
 			openingPaidAmount = '';
 			installmentAmount = '';
@@ -230,30 +235,31 @@
 	<title>Manage Expense Categories — Accounts Portal</title>
 </svelte:head>
 
-<div class="max-w-6xl mx-auto space-y-6">
+<div class="max-w-7xl mx-auto space-y-5">
 	<!-- Top Navigation & Header -->
 	<div class="space-y-2">
 		<button
+			type="button"
 			onclick={() => goto('/payments')}
 			class="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
 		>
 			<ArrowLeft class="h-3.5 w-3.5" />
 			Back to Treasury Payments
 		</button>
-		<div class="flex items-center justify-between">
-			<div>
-				<h1 class="text-xl font-bold text-foreground">Expense Categories & Treasury Headers</h1>
+		<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+			<div class="space-y-0.5 min-w-0">
+				<h1 class="text-xl font-bold text-foreground tracking-tight">Expense Categories & Treasury Headers</h1>
 				<p class="text-xs text-muted-foreground">
 					Register and view classification headers for operational expenses, asset purchases, income receipts, and capital deposits.
 				</p>
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2 shrink-0">
 				{#if pendingList.length > 0}
-					<span class="px-3 py-1 bg-amber-500/10 text-amber-600 border border-amber-500/20 rounded-xl text-xs font-semibold flex items-center gap-1">
+					<span class="px-3 py-1 bg-amber-500/10 text-amber-600 border border-amber-500/20 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
 						<Clock class="h-3.5 w-3.5" /> {pendingList.length} Pending Approval
 					</span>
 				{/if}
-				<span class="px-3 py-1 bg-primary/10 text-primary border border-primary/20 rounded-xl text-xs font-semibold">
+				<span class="px-3 py-1 bg-primary/10 text-primary border border-primary/20 rounded-xl text-xs font-semibold inline-flex items-center whitespace-nowrap">
 					{headers.length} Active Headers
 				</span>
 			</div>
@@ -264,7 +270,7 @@
 	{#if pendingList.length > 0}
 		<div class="flex items-start gap-3 bg-amber-50 border border-amber-200 dark:bg-amber-950/20 dark:border-amber-800 rounded-2xl px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
 			<AlertTriangle class="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
-			<div>
+			<div class="leading-relaxed">
 				<span class="font-bold">{pendingList.length} payment category {pendingList.length === 1 ? 'header request is' : 'header requests are'} awaiting Master Accountant approval.</span>
 				<span class="ml-1 text-amber-700 dark:text-amber-400">
 					{#if hasRole('master_accountant')}
@@ -278,13 +284,13 @@
 	{/if}
 
 	<!-- Main Grid: Form on left/top, Table on right/bottom -->
-	<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-		<!-- Form Card (4 Cols on LG) -->
+	<div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+		<!-- Form Card (5 Cols on LG) -->
 		<form
 			onsubmit={handleSubmit}
-			class="lg:col-span-4 bg-card border border-border rounded-2xl p-5 shadow-xs space-y-4 text-xs"
+			class="lg:col-span-5 bg-card border border-border rounded-2xl p-5 shadow-xs space-y-4 text-xs"
 		>
-			<div class="flex items-center gap-2 pb-2 border-b border-border">
+			<div class="flex items-center gap-2 pb-2.5 border-b border-border">
 				<Layers class="h-4 w-4 text-primary shrink-0" />
 				<h2 class="font-bold text-foreground text-sm">
 					{hasRole('master_accountant') ? 'Create New Category' : 'Submit Category Request'}
@@ -293,23 +299,23 @@
 
 			<!-- Category Name -->
 			<div class="space-y-1.5">
-				<label for="name" class="font-semibold text-muted-foreground">Category Name</label>
+				<label for="name" class="block text-[11px] font-semibold text-muted-foreground">Category Name</label>
 				<input
 					id="name"
 					type="text"
 					required
 					placeholder="e.g., Office Rent, Software Subscriptions"
-					class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground"
+					class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground"
 					bind:value={name}
 				/>
 			</div>
 
 			<!-- Accounting Bucket -->
 			<div class="space-y-1.5">
-				<label for="category" class="font-semibold text-muted-foreground">Accounting Bucket (Category)</label>
+				<label for="category" class="block text-[11px] font-semibold text-muted-foreground">Accounting Bucket (Category)</label>
 				<select
 					id="category"
-					class="h-10 w-full bg-background border border-border rounded-xl px-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground"
+					class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground"
 					bind:value={category}
 				>
 					<option value="Expenses">Expenses (Operating Payout)</option>
@@ -322,7 +328,7 @@
 
 			<!-- Description -->
 			<div class="space-y-1.5">
-				<label for="description" class="font-semibold text-muted-foreground">Description (Optional)</label>
+				<label for="description" class="block text-[11px] font-semibold text-muted-foreground">Description (Optional)</label>
 				<textarea
 					id="description"
 					rows="3"
@@ -333,32 +339,31 @@
 			</div>
 
 			{#if category === 'Liability'}
-				<div class="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-3">
-					<label class="flex items-center justify-between gap-2 cursor-pointer">
-						<div>
+				<div class="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-3">
+					<label class="flex items-start justify-between gap-3 cursor-pointer">
+						<div class="space-y-0.5">
 							<span class="font-bold text-foreground block">Configure Outstanding Payable Now</span>
-							<span class="text-[11px] text-muted-foreground">
+							<span class="text-[11px] text-muted-foreground leading-snug block">
 								Optional: set initial due amount, opening paid balance, and EMI/loan schedule.
 							</span>
 						</div>
 						<input
 							type="checkbox"
 							bind:checked={configurePayableSchedule}
-							class="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+							class="mt-0.5 h-4 w-4 shrink-0 rounded border-border accent-primary cursor-pointer"
 						/>
 					</label>
 
 					{#if configurePayableSchedule}
-						<div class="space-y-2.5 pt-2 border-t border-amber-500/20">
-							<div class="grid grid-cols-2 gap-2">
+						<div class="space-y-3 pt-3 border-t border-amber-500/20">
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
 								<div class="space-y-1">
-									<label for="payableType" class="text-[11px] font-semibold text-muted-foreground">Payable Type</label>
+									<label for="payableType" class="block text-[11px] font-semibold text-muted-foreground">Payable Type</label>
 									<select
 										id="payableType"
 										bind:value={payableType}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									>
-										<option value="Tamkeen">Tamkeen</option>
 										<option value="EMI">EMI</option>
 										<option value="Loan">Loan</option>
 										<option value="Credit Facility">Credit Facility</option>
@@ -366,11 +371,11 @@
 									</select>
 								</div>
 								<div class="space-y-1">
-									<label for="payableFreq" class="text-[11px] font-semibold text-muted-foreground">Frequency</label>
+									<label for="payableFreq" class="block text-[11px] font-semibold text-muted-foreground">Frequency</label>
 									<select
 										id="payableFreq"
 										bind:value={frequency}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									>
 										<option value="Monthly">Monthly</option>
 										<option value="Quarterly">Quarterly</option>
@@ -380,9 +385,23 @@
 								</div>
 							</div>
 
-							<div class="grid grid-cols-2 gap-2">
+							{#if payableType === 'Other'}
 								<div class="space-y-1">
-									<label for="totalDueAmount" class="text-[11px] font-semibold text-muted-foreground">Total Due (BHD)</label>
+									<label for="customPayableType" class="block text-[11px] font-semibold text-muted-foreground">Custom Payable Type</label>
+									<input
+										id="customPayableType"
+										type="text"
+										maxlength="50"
+										placeholder="Enter custom payable type (e.g., Lease, Tamkeen, Utility)..."
+										bind:value={customPayableType}
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									/>
+								</div>
+							{/if}
+
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+								<div class="space-y-1">
+									<label for="totalDueAmount" class="block text-[11px] font-semibold text-muted-foreground">Total Due (BHD)</label>
 									<input
 										id="totalDueAmount"
 										type="number"
@@ -390,11 +409,11 @@
 										min="0"
 										placeholder="0.000"
 										bind:value={totalDueAmount}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									/>
 								</div>
 								<div class="space-y-1">
-									<label for="openingPaidAmount" class="text-[11px] font-semibold text-muted-foreground">Opening Paid (BHD)</label>
+									<label for="openingPaidAmount" class="block text-[11px] font-semibold text-muted-foreground">Opening Paid (BHD)</label>
 									<input
 										id="openingPaidAmount"
 										type="number"
@@ -402,14 +421,14 @@
 										min="0"
 										placeholder="0.000"
 										bind:value={openingPaidAmount}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									/>
 								</div>
 							</div>
 
-							<div class="grid grid-cols-2 gap-2">
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
 								<div class="space-y-1">
-									<label for="installmentAmount" class="text-[11px] font-semibold text-muted-foreground">Installment (Optional)</label>
+									<label for="installmentAmount" class="block text-[11px] font-semibold text-muted-foreground">Installment (Optional)</label>
 									<input
 										id="installmentAmount"
 										type="number"
@@ -417,28 +436,28 @@
 										min="0"
 										placeholder="0.000"
 										bind:value={installmentAmount}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									/>
 								</div>
 								<div class="space-y-1">
-									<label for="nextDueDate" class="text-[11px] font-semibold text-muted-foreground">Next Due Date</label>
+									<label for="nextDueDate" class="block text-[11px] font-semibold text-muted-foreground">Next Due Date</label>
 									<input
 										id="nextDueDate"
 										type="date"
 										bind:value={nextDueDate}
-										class="h-9 w-full bg-background border border-border rounded-lg px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+										class="h-9.5 w-full bg-background border border-border rounded-xl px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 									/>
 								</div>
 							</div>
 
 							<div class="space-y-1">
-								<label for="scheduleNotes" class="text-[11px] font-semibold text-muted-foreground">Payable Notes</label>
+								<label for="scheduleNotes" class="block text-[11px] font-semibold text-muted-foreground">Payable Notes</label>
 								<input
 									id="scheduleNotes"
 									type="text"
 									placeholder="Contract number, tenure, remarks..."
 									bind:value={scheduleNotes}
-									class="h-9 w-full bg-background border border-border rounded-lg px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+									class="h-9.5 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 								/>
 							</div>
 						</div>
@@ -449,8 +468,9 @@
 			<!-- Action Buttons -->
 			<div class="flex items-center justify-end gap-2 pt-3 border-t border-border">
 				<Button
+					type="button"
 					variant="outline"
-					class="rounded-xl px-4 py-4 font-semibold cursor-pointer text-xs"
+					class="h-9 rounded-xl px-4 font-semibold cursor-pointer text-xs"
 					disabled={isSubmitting}
 					onclick={() => goto('/payments')}
 				>
@@ -458,7 +478,7 @@
 				</Button>
 				<Button
 					type="submit"
-					class="rounded-xl px-4 py-4 font-semibold cursor-pointer text-xs"
+					class="h-9 rounded-xl px-4 font-semibold cursor-pointer text-xs"
 					disabled={isSubmitting}
 				>
 					{isSubmitting ? 'Submitting...' : hasRole('master_accountant') ? 'Create Header' : 'Submit for Approval'}
@@ -466,27 +486,27 @@
 			</div>
 		</form>
 
-		<!-- Existing Headers Table Card (8 Cols on LG) -->
-		<div class="lg:col-span-8 bg-card border border-border rounded-2xl p-5 shadow-xs space-y-4 text-xs">
-			<div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-border">
-				<div>
+		<!-- Existing Headers Table Card (7 Cols on LG) -->
+		<div class="lg:col-span-7 bg-card border border-border rounded-2xl p-5 shadow-xs space-y-4 text-xs">
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+				<div class="min-w-0">
 					<h2 class="font-bold text-foreground text-sm">Category Headers & Pending Requests</h2>
 					<p class="text-xs text-muted-foreground">List of active expense headers and pending approval requests</p>
 				</div>
 
 				<!-- Search & Filter Controls -->
-				<div class="flex items-center gap-2 w-full sm:w-auto">
+				<div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
 					<div class="relative flex-1 sm:w-48">
-						<Search class="h-3.5 w-3.5 absolute left-2.5 top-3 text-muted-foreground" />
+						<Search class="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
 						<input
 							type="text"
 							placeholder="Search headers..."
-							class="h-9 w-full bg-background border border-border rounded-xl pl-8 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20"
+							class="h-9 w-full bg-background border border-border rounded-xl pl-8.5 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20"
 							bind:value={searchVal}
 						/>
 					</div>
 					<select
-						class="h-9 bg-background border border-border rounded-xl px-2 text-xs focus:outline-none"
+						class="h-9 bg-background border border-border rounded-xl px-2.5 text-xs focus:outline-none shrink-0 cursor-pointer"
 						bind:value={bucketFilter}
 					>
 						<option value="all">All Buckets</option>
@@ -514,11 +534,11 @@
 					<table class="w-full text-left border-collapse">
 						<thead>
 							<tr class="bg-muted/40 border-b border-border font-semibold text-muted-foreground">
-								<th class="p-3 w-12 text-center">#</th>
+								<th class="p-3 w-10 text-center">#</th>
 								<th class="p-3">Category Name</th>
-								<th class="p-3 w-28">Accounting Bucket</th>
+								<th class="p-3 w-32">Accounting Bucket</th>
 								<th class="p-3">Description</th>
-								<th class="p-3 w-32">Status / Date</th>
+								<th class="p-3 w-28 whitespace-nowrap">Status / Date</th>
 								{#if hasRole('master_accountant')}
 									<th class="p-3 w-24 text-center">Actions</th>
 								{/if}
@@ -527,17 +547,17 @@
 						<tbody class="divide-y divide-border/60">
 							{#each filteredHeaders() as h, idx (h.isPending ? `pending-${h.pendingId}` : `active-${h.id}`)}
 								<tr class={h.isPending ? 'bg-amber-500/5 hover:bg-amber-500/10 transition-colors' : 'hover:bg-muted/10 transition-colors'}>
-									<td class="p-3 text-center text-muted-foreground font-mono">{idx + 1}</td>
-									<td class="p-3">
+									<td class="p-3 text-center text-muted-foreground font-mono align-middle">{idx + 1}</td>
+									<td class="p-3 align-middle">
 										<div class="flex flex-col gap-0.5">
-											<span class="font-bold text-foreground flex items-center gap-1.5">
-												{h.name}
+											<div class="font-bold text-foreground flex flex-wrap items-center gap-1.5">
+												<span>{h.name}</span>
 												{#if h.isPending}
-													<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 border border-amber-500/20 uppercase tracking-wider flex items-center gap-1">
+													<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 border border-amber-500/20 uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap shrink-0">
 														<Clock class="h-2.5 w-2.5" /> Pending Approval
 													</span>
 												{/if}
-											</span>
+											</div>
 											{#if h.isPending && h.submittedByName}
 												<span class="text-[10px] text-muted-foreground">
 													Submitted by <span class="font-semibold text-foreground">{h.submittedByName}</span>
@@ -545,10 +565,10 @@
 											{/if}
 										</div>
 									</td>
-									<td class="p-3">
+									<td class="p-3 align-middle">
 										<span
 											class={[
-												'px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider',
+												'inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap',
 												h.category === 'Expenses'
 													? 'bg-blue-500/10 text-blue-600 border-blue-500/20'
 													: h.category === 'Asset'
@@ -563,14 +583,14 @@
 											{h.category}
 										</span>
 									</td>
-									<td class="p-3 text-muted-foreground truncate max-w-[200px]" title={h.description || 'N/A'}>
-										{h.description || '—'}
+									<td class="p-3 text-muted-foreground align-middle max-w-[240px]" title={h.description || 'N/A'}>
+										<span class="line-clamp-2 break-words">{h.description || '—'}</span>
 									</td>
-									<td class="p-3 text-muted-foreground font-mono text-[11px]">
+									<td class="p-3 text-muted-foreground font-mono text-[11px] whitespace-nowrap align-middle">
 										{h.createdAt ? formatDateOnly(h.createdAt) : '—'}
 									</td>
 									{#if hasRole('master_accountant')}
-										<td class="p-3 text-center">
+										<td class="p-3 text-center align-middle">
 											{#if h.isPending && h.pendingId}
 												<div class="flex items-center justify-center gap-1">
 													<button
