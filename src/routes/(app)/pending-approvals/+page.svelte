@@ -67,8 +67,18 @@
 		Sparkles,
 		ChevronRight,
 		CornerDownRight,
-		Coins
+		Coins,
+		ExternalLink
 	} from 'lucide-svelte';
+	import {
+		fetchDealCancellations,
+		toSalesBookingRouteSegment,
+		type DealCancellationRequestItem
+	} from '$features/deal-cancellations/api';
+	import DealCancelReviewModal from '$features/deal-cancellations/components/DealCancelReviewModal.svelte';
+	import { fetchSupplierPaymentCancellations } from '$features/suppliers/api';
+	import type { SupplierPaymentCancellationRequestItem } from '$features/suppliers/types';
+	import SupplierPaymentCancelReviewModal from '$features/suppliers/components/SupplierPaymentCancelReviewModal.svelte';
 
 	interface PendingApprovalItem {
 		id: number;
@@ -198,6 +208,12 @@
 	let pendingSupplierSettlements = $state<PendingSupplierSettlementItem[]>([]);
 	let pendingSalaryPayouts = $state<SalaryPayment[]>([]);
 	let assignSalaryTarget = $state<SalaryPayment | null>(null);
+	let pendingDealCancellations = $state<DealCancellationRequestItem[]>([]);
+	let dealCancelReviewTarget = $state<DealCancellationRequestItem | null>(null);
+	let dealCancelReviewMode = $state<'approve' | 'reject'>('approve');
+	let pendingSpCancellations = $state<SupplierPaymentCancellationRequestItem[]>([]);
+	let spCancelReviewTarget = $state<SupplierPaymentCancellationRequestItem | null>(null);
+	let spCancelReviewMode = $state<'approve' | 'reject'>('approve');
 	let staffUsers = $state<any[]>([]);
 	let headsList = $state<any[]>([]);
 	let agentsList = $state<any[]>([]);
@@ -467,6 +483,7 @@
 			let srStatus = 'pending';
 			let spStatus = 'Pending';
 			let salStatus: string | undefined = 'PendingAccount,Pending';
+			let dcStatus = 'Pending';
 
 			if (statusFilter === 'approved_today' || statusFilter === 'approved_all') {
 				paStatus = 'approved';
@@ -477,6 +494,7 @@
 				srStatus = 'approved';
 				spStatus = 'Approved';
 				salStatus = 'Paid';
+				dcStatus = 'Approved';
 			} else if (statusFilter === 'rejected_today' || statusFilter === 'rejected_all') {
 				paStatus = 'rejected';
 				expStatus = 'rejected';
@@ -486,6 +504,7 @@
 				srStatus = 'rejected';
 				spStatus = 'Rejected';
 				salStatus = 'Cancelled';
+				dcStatus = 'Rejected';
 			} else if (statusFilter === 'all') {
 				paStatus = 'all';
 				expStatus = 'all';
@@ -495,6 +514,7 @@
 				srStatus = 'all';
 				spStatus = 'all';
 				salStatus = undefined;
+				dcStatus = 'All';
 			}
 
 			const isTodayScope = statusFilter === 'approved_today' || statusFilter === 'rejected_today';
@@ -523,7 +543,9 @@
 				purchaseReturnsRes,
 				salesReturnsRes,
 				supplierPaymentsRes,
-				salaryPaymentsRes
+				salaryPaymentsRes,
+				dealCancellationsRes,
+				spCancellationsRes
 			] = await Promise.all([
 				track(
 					'Registrations',
@@ -594,6 +616,26 @@
 						historyLimit
 					),
 					[] as SalaryPayment[]
+				),
+				track(
+					'Deal Cancellations',
+					fetchDealCancellations({
+						status: dcStatus,
+						startDate: queryStart || undefined,
+						endDate: queryEnd || undefined,
+						pageSize: historyLimit ?? 250
+					}),
+					null
+				),
+				track(
+					'Supplier Payment Cancellations',
+					fetchSupplierPaymentCancellations({
+						status: dcStatus,
+						startDate: queryStart || undefined,
+						endDate: queryEnd || undefined,
+						pageSize: historyLimit ?? 250
+					}),
+					null
 				),
 				loadStaticLookups(false)
 			]);
@@ -669,6 +711,9 @@
 				if (expStatus === 'rejected') return st === 'cancelled';
 				return true;
 			});
+
+			pendingDealCancellations = dealCancellationsRes?.items ?? [];
+			pendingSpCancellations = spCancellationsRes?.items ?? [];
 
 			if (statusFilter === 'pending' && datePreset === 'all' && !startDate && !endDate && !searchQuery.trim()) {
 				setPendingApprovalsCount(counts.total);
@@ -784,6 +829,8 @@
 	}
 
 	type UnifiedFeedKind =
+		| 'deal_cancellation'
+		| 'sp_cancellation'
 		| 'salary_payout'
 		| 'approval'
 		| 'expense'
@@ -794,6 +841,8 @@
 		| 'sales_return';
 
 	type UnifiedFeedEntry =
+		| { key: string; kind: 'deal_cancellation'; item: DealCancellationRequestItem; sortMs: number; id: number }
+		| { key: string; kind: 'sp_cancellation'; item: SupplierPaymentCancellationRequestItem; sortMs: number; id: number }
 		| { key: string; kind: 'salary_payout'; item: SalaryPayment; sortMs: number; id: number }
 		| { key: string; kind: 'approval'; item: PendingApprovalItem; sortMs: number; id: number }
 		| { key: string; kind: 'expense'; item: PendingExpenseItem; sortMs: number; id: number }
@@ -811,6 +860,9 @@
 		switch (kind) {
 			case 'approval':
 				return isReviewed ? (item.reviewedAt || item.submittedAt) : item.submittedAt;
+			case 'deal_cancellation':
+			case 'sp_cancellation':
+				return isReviewed ? (item.reviewedAt || item.requestedAt) : item.requestedAt;
 			case 'salary_payout':
 				return isReviewed ? (item.updatedAt || item.createdAt || item.paymentDate) : (item.createdAt || item.paymentDate);
 			case 'expense':
@@ -1100,6 +1152,68 @@
 		return sortQueueItems(list, (sp) => getItemSortTimestamp('salary_payout', sp, scope), order);
 	});
 
+	const filteredDealCancellations = $derived.by(() => {
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useReviewedDate =
+			scope === 'approved_today' ||
+			scope === 'approved_all' ||
+			scope === 'rejected_today' ||
+			scope === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
+		const list = pendingDealCancellations.filter((dc) => {
+			const dt = useReviewedDate ? (dc.reviewedAt || dc.requestedAt) : dc.requestedAt;
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
+				const match =
+					matchesNormalizedSearch(String(dc.id), needle) ||
+					matchesNormalizedSearch(dc.documentNumber, needle) ||
+					matchesNormalizedSearch(dc.serviceType, needle) ||
+					matchesNormalizedSearch(dc.recipientName, needle) ||
+					matchesNormalizedSearch(dc.salesmanName, needle) ||
+					matchesNormalizedSearch(dc.requestedByName, needle) ||
+					matchesNormalizedSearch(dc.reason, needle) ||
+					matchesNormalizedSearch(String(dc.payableAmount), needle) ||
+					matchesNormalizedSearch(String(dc.recreditAmount), needle);
+				if (!match) return false;
+			}
+			return true;
+		});
+		return sortQueueItems(list, (dc) => getItemSortTimestamp('deal_cancellation', dc, scope), order);
+	});
+
+	const filteredSpCancellations = $derived.by(() => {
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useReviewedDate =
+			scope === 'approved_today' ||
+			scope === 'approved_all' ||
+			scope === 'rejected_today' ||
+			scope === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
+		const list = pendingSpCancellations.filter((spc) => {
+			const dt = useReviewedDate ? (spc.reviewedAt || spc.requestedAt) : spc.requestedAt;
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
+				const match =
+					matchesNormalizedSearch(String(spc.id), needle) ||
+					matchesNormalizedSearch(spc.documentNumber, needle) ||
+					matchesNormalizedSearch(spc.supplierPaymentDocumentNumber, needle) ||
+					matchesNormalizedSearch(spc.bookingDocumentNumber, needle) ||
+					matchesNormalizedSearch(spc.serviceType, needle) ||
+					matchesNormalizedSearch(spc.supplierName, needle) ||
+					matchesNormalizedSearch(spc.requestedByName, needle) ||
+					matchesNormalizedSearch(spc.reason, needle) ||
+					matchesNormalizedSearch(String(spc.amount), needle);
+				if (!match) return false;
+			}
+			return true;
+		});
+		return sortQueueItems(list, (spc) => getItemSortTimestamp('sp_cancellation', spc, scope), order);
+	});
+
 	const tabFilteredApprovals = $derived.by(() => {
 		if (activeTab === 'all') return filteredApprovals;
 		return filteredApprovals.filter((p) => {
@@ -1118,6 +1232,20 @@
 		const scope = statusFilter;
 		const dir = order === 'oldest' ? 1 : -1;
 		const entries: UnifiedFeedEntry[] = [
+			...filteredDealCancellations.map((item) => ({
+				key: `deal_cancellation-${item.id}`,
+				kind: 'deal_cancellation' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('deal_cancellation', item, scope)),
+				id: Number(item.id) || 0
+			})),
+			...filteredSpCancellations.map((item) => ({
+				key: `sp_cancellation-${item.id}`,
+				kind: 'sp_cancellation' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('sp_cancellation', item, scope)),
+				id: Number(item.id) || 0
+			})),
 			...filteredSalaryPayouts.map((item) => ({
 				key: `salary_payout-${item.id}`,
 				kind: 'salary_payout' as const,
@@ -1297,6 +1425,8 @@
 		const salesReturnsCount = filteredSalesReturns.length;
 		const supplierSettlementsCount = filteredSupplierSettlements.length;
 		const salaryPayoutsCount = filteredSalaryPayouts.length;
+		const dealCancellationsCount = filteredDealCancellations.length;
+		const spCancellationsCount = filteredSpCancellations.length;
 		const total =
 			filteredApprovals.length +
 			expensesCount +
@@ -1305,7 +1435,9 @@
 			purchaseReturnsCount +
 			salesReturnsCount +
 			supplierSettlementsCount +
-			salaryPayoutsCount;
+			salaryPayoutsCount +
+			dealCancellationsCount +
+			spCancellationsCount;
 
 		// Calculate total financial amount across pending financial requests
 		const financialTotal =
@@ -1315,7 +1447,9 @@
 			filteredPurchaseReturns.reduce((sum, pr) => sum + (pr.amount || 0), 0) +
 			filteredSalesReturns.reduce((sum, sr) => sum + (sr.amount || 0), 0) +
 			filteredSupplierSettlements.reduce((sum, sp) => sum + (sp.amount || 0), 0) +
-			filteredSalaryPayouts.reduce((sum, sal) => sum + (sal.netSalary || 0), 0);
+			filteredSalaryPayouts.reduce((sum, sal) => sum + (sal.netSalary || 0), 0) +
+			filteredDealCancellations.reduce((sum, dc) => sum + (dc.recreditAmount || 0), 0) +
+			filteredSpCancellations.reduce((sum, spc) => sum + (spc.amount || 0), 0);
 
 		return {
 			total,
@@ -1331,6 +1465,8 @@
 			salesReturns: salesReturnsCount,
 			supplierSettlements: supplierSettlementsCount,
 			salaryPayouts: salaryPayoutsCount,
+			dealCancellations: dealCancellationsCount,
+			spCancellations: spCancellationsCount,
 			financialTotal
 		};
 	});
@@ -1341,6 +1477,8 @@
 
 	const hasMoreItemsToDisplay = $derived.by(() => {
 		if (activeTab === 'all') return unifiedAllFeed.length > displayLimit;
+		if (activeTab === 'deal_cancellations') return filteredDealCancellations.length > displayLimit;
+		if (activeTab === 'sp_cancellations') return filteredSpCancellations.length > displayLimit;
 		if (activeTab === 'salary_payouts') return filteredSalaryPayouts.length > displayLimit;
 		if (visibleApprovalTabs) return tabFilteredApprovals.length > displayLimit;
 		if (activeTab === 'expenses') return filteredExpenses.length > displayLimit;
@@ -1354,6 +1492,8 @@
 
 	const categoryTabs = $derived([
 		{ id: 'all', label: 'All Categories', icon: ListChecks, iconColor: '', count: counts.total, wide: true },
+		{ id: 'deal_cancellations', label: 'Deal Cancellations', icon: ShieldAlert, iconColor: 'text-rose-500', count: counts.dealCancellations, wide: false },
+		{ id: 'sp_cancellations', label: 'Supplier Pay Cancels', icon: RotateCcw, iconColor: 'text-rose-500', count: counts.spCancellations, wide: false },
 		{ id: 'salary_payouts', label: 'Salary Payouts', icon: Users, iconColor: 'text-violet-500', count: counts.salaryPayouts, wide: false },
 		{ id: 'expenses', label: 'Payment Vouchers', icon: Wallet, iconColor: 'text-blue-500', count: counts.expenses, wide: false },
 		{ id: 'journals', label: 'Party Transfers', icon: BookOpen, iconColor: 'text-indigo-500', count: counts.journals, wide: false },
@@ -1412,6 +1552,42 @@
 						p.reviewedAt ? formatDateTime(p.reviewedAt) : '—'
 					]);
 				}
+			}
+		}
+
+		if (activeTab === 'all' || activeTab === 'deal_cancellations') {
+			for (const dc of filteredDealCancellations) {
+				rows.push([
+					`DEAL CANCELLATION (${dc.serviceType.toUpperCase()})`,
+					dc.documentNumber || `${dc.serviceType}-${dc.entityId}`,
+					`${dc.recipientName} (${dc.clientType})`,
+					dc.recreditAmount.toFixed(3),
+					dc.clientType === 'agent' ? 'Agent Wallet / Credit Receivable' : 'Customer Head Balance',
+					`Payable: ${dc.payableAmount.toFixed(3)} | Cost: ${dc.approvedSupplierCost.toFixed(3)} | Deduction: ${dc.additionalDeduction.toFixed(3)}${dc.reason ? ` | Reason: ${dc.reason}` : ''}`,
+					dc.requestedByName,
+					formatDateTime(dc.requestedAt),
+					dc.status.toUpperCase(),
+					dc.reviewedByName || '—',
+					dc.reviewedAt ? formatDateTime(dc.reviewedAt) : '—'
+				]);
+			}
+		}
+
+		if (activeTab === 'all' || activeTab === 'sp_cancellations') {
+			for (const spc of filteredSpCancellations) {
+				rows.push([
+					`SUPPLIER PAYMENT CANCEL (${spc.serviceType.toUpperCase()})`,
+					spc.documentNumber || `SPC-${spc.id}`,
+					spc.supplierName,
+					spc.amount.toFixed(3),
+					'Recredit to Supplier Wallet',
+					`Booking: ${spc.bookingDocumentNumber || spc.externalReference} | Payment: ${spc.supplierPaymentDocumentNumber || `#${spc.supplierPaymentId}`}${spc.reason ? ` | Reason: ${spc.reason}` : ''}`,
+					spc.requestedByName,
+					formatDateTime(spc.requestedAt),
+					spc.status.toUpperCase(),
+					spc.reviewedByName || '—',
+					spc.reviewedAt ? formatDateTime(spc.reviewedAt) : '—'
+				]);
 			}
 		}
 
@@ -2428,7 +2604,7 @@
 				</Button>
 			{/if}
 		</div>
-	{:else if visibleKeys.length === 0}
+	{:else if visibleKeys.length === 0 && !((activeTab === 'all' || activeTab === 'deal_cancellations') && filteredDealCancellations.length > 0) && !((activeTab === 'all' || activeTab === 'sp_cancellations') && filteredSpCancellations.length > 0)}
 		<div class="flex flex-col items-center justify-center p-16 space-y-4 bg-card rounded-3xl border border-border shadow-xs text-center">
 			<div class="w-16 h-16 rounded-3xl bg-muted/60 text-muted-foreground/50 flex items-center justify-center">
 				<ListChecks class="h-8 w-8" />
@@ -2450,6 +2626,233 @@
 		</div>
 	{:else}
 		<div class="space-y-2.5">
+			{#snippet dealCancellationCard(dc: DealCancellationRequestItem)}
+						<div class="bg-card border border-border hover:border-border/90 rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden">
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+								<div class="flex items-center gap-2 flex-wrap">
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-rose-500/10 text-rose-600 border border-rose-500/20">
+										<ShieldAlert class="h-3 w-3" />
+										Deal Cancel · {dc.serviceType}
+									</span>
+
+									<a
+										href={`/sales/bookings/${toSalesBookingRouteSegment(dc.serviceType)}/${dc.entityId}`}
+										class="inline-flex items-center gap-1 text-xs font-mono font-bold text-primary hover:underline"
+									>
+										{dc.documentNumber || `#${dc.entityId}`}
+										<ExternalLink class="h-3 w-3" />
+									</a>
+
+									{#if dc.status === 'Pending'}
+										<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+											<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+											Pending Master Approval
+										</span>
+									{:else}
+										<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(dc.status)}`}>
+											{dc.status}
+										</span>
+									{/if}
+								</div>
+
+								<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+									<span>Requested by <strong class="text-foreground">{dc.requestedByName}</strong></span>
+									<span>·</span>
+									<span class="font-mono text-foreground">{formatDateTime(dc.requestedAt)}</span>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">
+										{dc.clientType === 'agent' ? 'Agent' : 'Customer Head'}
+									</span>
+									<span class="font-bold text-foreground text-[13px] leading-tight">{dc.recipientName}</span>
+									{#if dc.salesmanName}
+										<span class="block text-[10px] text-muted-foreground">Salesman: {dc.salesmanName}</span>
+									{/if}
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Payable Sale</span>
+									<span class="font-mono font-semibold text-foreground text-sm">
+										<MoneyDisplay amount={dc.payableAmount} />
+									</span>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Approved Cost &amp; Deduction</span>
+									<span class="font-mono font-semibold text-amber-600 dark:text-amber-400">
+										Cost: {Number(dc.approvedSupplierCost).toFixed(3)} BHD
+									</span>
+									{#if dc.additionalDeduction > 0}
+										<span class="block text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
+											Deduction: {Number(dc.additionalDeduction).toFixed(3)} BHD
+										</span>
+									{/if}
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">
+										{dc.status === 'Approved' ? 'Recredited Amount' : 'Estimated Recredit'}
+									</span>
+									<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+										<MoneyDisplay amount={dc.recreditAmount} />
+									</span>
+								</div>
+							</div>
+
+							{#if dc.reason || dc.reviewNote}
+								<div class="text-xs text-muted-foreground bg-muted/15 px-3 py-1.5 rounded-lg border border-border/40 space-y-0.5">
+									{#if dc.reason}
+										<div><span class="font-semibold text-foreground">Reason:</span> {dc.reason}</div>
+									{/if}
+									{#if dc.reviewNote}
+										<div>
+											<span class="font-semibold text-foreground">Review Note ({dc.reviewedByName ?? 'Master Accountant'}):</span>
+											{dc.reviewNote}
+										</div>
+									{/if}
+								</div>
+							{/if}
+
+							{#if dc.status === 'Pending' && hasRole('master_accountant')}
+								<div class="flex items-center justify-end gap-2 pt-1">
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300"
+										onclick={() => {
+											dealCancelReviewTarget = dc;
+											dealCancelReviewMode = 'reject';
+										}}
+									>
+										<X class="h-3.5 w-3.5 mr-1" />
+										Reject
+									</Button>
+									<Button
+										size="sm"
+										class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+										onclick={() => {
+											dealCancelReviewTarget = dc;
+											dealCancelReviewMode = 'approve';
+										}}
+									>
+										<Check class="h-3.5 w-3.5 mr-1.5" />
+										Approve &amp; Recredit
+									</Button>
+								</div>
+							{/if}
+						</div>
+			{/snippet}
+
+			{#snippet spCancellationCard(spc: SupplierPaymentCancellationRequestItem)}
+						{@const routeSeg = (spc.serviceType || '').toLowerCase() === 'visa' ? 'visa' : toSalesBookingRouteSegment(spc.serviceType)}
+						<div class="bg-card border border-border hover:border-border/90 rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden">
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+								<div class="flex items-center gap-2 flex-wrap">
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-rose-500/10 text-rose-600 border border-rose-500/20">
+										<RotateCcw class="h-3 w-3" />
+										Supplier Pay Cancel · {spc.serviceType}
+									</span>
+
+									<a
+										href={`/sales/bookings/${routeSeg}/${spc.externalReference}`}
+										class="inline-flex items-center gap-1 text-xs font-mono font-bold text-primary hover:underline"
+									>
+										{spc.bookingDocumentNumber || `#${spc.externalReference}`}
+										<ExternalLink class="h-3 w-3" />
+									</a>
+
+									<span class="text-[11px] font-mono text-muted-foreground">
+										{spc.documentNumber} · {spc.supplierPaymentDocumentNumber || `Pay #${spc.supplierPaymentId}`}
+									</span>
+
+									{#if spc.status === 'Pending'}
+										<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+											<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+											Pending Master Approval
+										</span>
+									{:else}
+										<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(spc.status)}`}>
+											{spc.status}
+										</span>
+									{/if}
+								</div>
+
+								<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+									<span>Requested by <strong class="text-foreground">{spc.requestedByName}</strong></span>
+									<span>·</span>
+									<span class="font-mono text-foreground">{formatDateTime(spc.requestedAt)}</span>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Supplier</span>
+									<a href={`/suppliers/${spc.supplierId}`} class="font-bold text-foreground hover:text-primary hover:underline text-[13px] leading-tight">
+										{spc.supplierName}
+									</a>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Original Method</span>
+									<span class="font-semibold text-foreground capitalize">{spc.paymentMethod}</span>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Destination</span>
+									<span class="font-semibold text-emerald-700 dark:text-emerald-400">Recredit Supplier Wallet</span>
+								</div>
+								<div>
+									<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">
+										{spc.status === 'Approved' ? 'Recredited Amount' : 'Refund Amount'}
+									</span>
+									<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+										<MoneyDisplay amount={spc.amount} />
+									</span>
+								</div>
+							</div>
+
+							{#if spc.reason || spc.reviewNote}
+								<div class="text-xs text-muted-foreground bg-muted/15 px-3 py-1.5 rounded-lg border border-border/40 space-y-0.5">
+									{#if spc.reason}
+										<div><span class="font-semibold text-foreground">Reason:</span> {spc.reason}</div>
+									{/if}
+									{#if spc.reviewNote}
+										<div>
+											<span class="font-semibold text-foreground">Review Note ({spc.reviewedByName ?? 'Master Accountant'}):</span>
+											{spc.reviewNote}
+										</div>
+									{/if}
+								</div>
+							{/if}
+
+							{#if spc.status === 'Pending' && hasRole('master_accountant')}
+								<div class="flex items-center justify-end gap-2 pt-1">
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300"
+										onclick={() => {
+											spCancelReviewTarget = spc;
+											spCancelReviewMode = 'reject';
+										}}
+									>
+										<X class="h-3.5 w-3.5 mr-1" />
+										Reject
+									</Button>
+									<Button
+										size="sm"
+										class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+										onclick={() => {
+											spCancelReviewTarget = spc;
+											spCancelReviewMode = 'approve';
+										}}
+									>
+										<Check class="h-3.5 w-3.5 mr-1.5" />
+										Approve &amp; Recredit Wallet
+									</Button>
+								</div>
+							{/if}
+						</div>
+			{/snippet}
+
 			{#snippet salaryPayoutCard(payout: SalaryPayment)}
 						{@const itemKey = `salary_payout-${payout.id}`}
 						{@const isSelected = selectedKeys.includes(itemKey)}
@@ -3479,7 +3882,11 @@
 
 			{#if activeTab === 'all'}
 				{#each unifiedAllFeed.slice(0, displayLimit) as entry (entry.key)}
-					{#if entry.kind === 'salary_payout'}
+					{#if entry.kind === 'deal_cancellation'}
+						{@render dealCancellationCard(entry.item)}
+					{:else if entry.kind === 'sp_cancellation'}
+						{@render spCancellationCard(entry.item)}
+					{:else if entry.kind === 'salary_payout'}
 						{@render salaryPayoutCard(entry.item)}
 					{:else if entry.kind === 'approval'}
 						{@render approvalCard(entry.item)}
@@ -3497,6 +3904,34 @@
 						{@render salesReturnCard(entry.item)}
 					{/if}
 				{/each}
+			{:else if activeTab === 'deal_cancellations' && filteredDealCancellations.length > 0}
+				<div class="space-y-2">
+					<div class="flex items-center justify-between px-1">
+						<div class="flex items-center gap-2">
+							<ShieldAlert class="h-4 w-4 text-rose-600" />
+							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+								Deal Cancellations Queue ({filteredDealCancellations.length})
+							</h2>
+						</div>
+					</div>
+					{#each filteredDealCancellations.slice(0, displayLimit) as dc (dc.id)}
+						{@render dealCancellationCard(dc)}
+					{/each}
+				</div>
+			{:else if activeTab === 'sp_cancellations' && filteredSpCancellations.length > 0}
+				<div class="space-y-2">
+					<div class="flex items-center justify-between px-1">
+						<div class="flex items-center gap-2">
+							<RotateCcw class="h-4 w-4 text-rose-600" />
+							<h2 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+								Supplier Payment Cancellations Queue ({filteredSpCancellations.length})
+							</h2>
+						</div>
+					</div>
+					{#each filteredSpCancellations.slice(0, displayLimit) as spc (spc.id)}
+						{@render spCancellationCard(spc)}
+					{/each}
+				</div>
 			{:else if activeTab === 'salary_payouts' && filteredSalaryPayouts.length > 0}
 				<div class="space-y-2">
 					<div class="flex items-center justify-between px-1">
@@ -3702,5 +4137,29 @@
 			addToast(`Assigned account to ${updated.employeeName}'s payout. Ready for final Master Accountant approval.`, 'success');
 			loadAllPending();
 		}}
+	/>
+
+	<DealCancelReviewModal
+		open={dealCancelReviewTarget !== null}
+		mode={dealCancelReviewMode}
+		request={dealCancelReviewTarget}
+		onCompleted={async () => {
+			dealCancelReviewTarget = null;
+			await loadAllPending();
+			scheduleNavBadgesRefresh(300);
+		}}
+		onClose={() => (dealCancelReviewTarget = null)}
+	/>
+
+	<SupplierPaymentCancelReviewModal
+		open={spCancelReviewTarget !== null}
+		mode={spCancelReviewMode}
+		request={spCancelReviewTarget}
+		onCompleted={async () => {
+			spCancelReviewTarget = null;
+			await loadAllPending();
+			scheduleNavBadgesRefresh(300);
+		}}
+		onClose={() => (spCancelReviewTarget = null)}
 	/>
 </div>

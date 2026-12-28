@@ -41,7 +41,7 @@ export interface SupplierPaymentResponse {
 	externalReference: string | null;
 	serviceType: string | null;
 	description: string | null;
-	status: 'pending' | 'approved' | 'rejected';
+	status: 'pending' | 'approved' | 'rejected' | 'cancelled' | string;
 	rejectionReason: string | null;
 	createdBy: number;
 	createdAt: string;
@@ -50,6 +50,57 @@ export interface SupplierPaymentResponse {
 	requestedByName?: string | null;
 	sourceBankName?: string | null;
 	sourceAccountName?: string | null;
+	cancelledByUserId?: number | null;
+	cancelledAt?: string | null;
+	cancellationReason?: string | null;
+}
+
+export interface SupplierPaymentCancellationRequestItem {
+	id: number;
+	documentNumber: string;
+	supplierPaymentId: number;
+	supplierPaymentDocumentNumber?: string | null;
+	supplierId: number;
+	supplierName: string;
+	serviceType: string;
+	externalReference: string;
+	bookingDocumentNumber?: string | null;
+	amount: number;
+	paymentMethod: string;
+	reason?: string | null;
+	status: 'Pending' | 'Approved' | 'Rejected' | string;
+	requestedByUserId: number;
+	requestedByName: string;
+	requestedAt: string;
+	reviewedByUserId?: number | null;
+	reviewedByName?: string | null;
+	reviewedAt?: string | null;
+	reviewNote?: string | null;
+}
+
+export interface CreateSupplierPaymentCancellationRequest {
+	supplierPaymentId: number;
+	reason?: string | null;
+	directApprove?: boolean;
+}
+
+export interface ReviewSupplierPaymentCancellationRequest {
+	reviewNote?: string | null;
+}
+
+export interface SupplierPaymentCancellationSummaryCounts {
+	pendingCount: number;
+	pendingTotalAmount: number;
+	approvedCount: number;
+	rejectedCount: number;
+}
+
+export interface SupplierPaymentCancellationListResponse {
+	items: SupplierPaymentCancellationRequestItem[];
+	totalCount: number;
+	page: number;
+	pageSize: number;
+	summary: SupplierPaymentCancellationSummaryCounts;
 }
 
 export interface CreateSupplierPaymentRequest {

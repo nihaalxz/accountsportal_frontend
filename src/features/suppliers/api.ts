@@ -16,7 +16,11 @@ import type {
 	PurchaseReturnResponse,
 	CreatePurchaseReturnRequest,
 	SalesReturnResponse,
-	CreateSalesReturnRequest
+	CreateSalesReturnRequest,
+	SupplierPaymentCancellationRequestItem,
+	CreateSupplierPaymentCancellationRequest,
+	ReviewSupplierPaymentCancellationRequest,
+	SupplierPaymentCancellationListResponse
 } from './types';
 
 // Supplier CRUD
@@ -127,6 +131,76 @@ export async function rejectSupplierPayment(
 
 export async function getPendingPaymentBookings(signal?: AbortSignal): Promise<any[]> {
 	return apiFetch<any[]>('/api/supplier-payments/pending-bookings', { signal });
+}
+
+// Supplier Payment Cancellations
+export async function createSupplierPaymentCancellation(
+	data: CreateSupplierPaymentCancellationRequest,
+	signal?: AbortSignal
+): Promise<SupplierPaymentCancellationRequestItem> {
+	return apiFetch<SupplierPaymentCancellationRequestItem>('/api/supplier-payment-cancellations', {
+		method: 'POST',
+		body: JSON.stringify(data),
+		signal
+	});
+}
+
+export async function getBookingSupplierPaymentCancellations(
+	serviceType: string,
+	externalReference: string,
+	documentNumber?: string | null,
+	signal?: AbortSignal
+): Promise<SupplierPaymentCancellationRequestItem[]> {
+	return apiFetch<SupplierPaymentCancellationRequestItem[]>('/api/supplier-payment-cancellations/booking', {
+		params: {
+			serviceType,
+			externalReference,
+			...(documentNumber ? { documentNumber } : {})
+		},
+		signal
+	});
+}
+
+export async function fetchSupplierPaymentCancellations(
+	options: {
+		status?: string;
+		serviceType?: string;
+		search?: string;
+		startDate?: string;
+		endDate?: string;
+		page?: number;
+		pageSize?: number;
+	} = {},
+	signal?: AbortSignal
+): Promise<SupplierPaymentCancellationListResponse> {
+	return apiFetch<SupplierPaymentCancellationListResponse>('/api/supplier-payment-cancellations', {
+		params: options,
+		signal
+	});
+}
+
+export async function approveSupplierPaymentCancellation(
+	id: number,
+	data?: ReviewSupplierPaymentCancellationRequest,
+	signal?: AbortSignal
+): Promise<SupplierPaymentCancellationRequestItem> {
+	return apiFetch<SupplierPaymentCancellationRequestItem>(`/api/supplier-payment-cancellations/${id}/approve`, {
+		method: 'POST',
+		body: JSON.stringify(data ?? {}),
+		signal
+	});
+}
+
+export async function rejectSupplierPaymentCancellation(
+	id: number,
+	data?: ReviewSupplierPaymentCancellationRequest,
+	signal?: AbortSignal
+): Promise<SupplierPaymentCancellationRequestItem> {
+	return apiFetch<SupplierPaymentCancellationRequestItem>(`/api/supplier-payment-cancellations/${id}/reject`, {
+		method: 'POST',
+		body: JSON.stringify(data ?? {}),
+		signal
+	});
 }
 
 // Purchase Returns

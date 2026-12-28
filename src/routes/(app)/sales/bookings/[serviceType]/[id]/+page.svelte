@@ -8,7 +8,10 @@
 	import SearchableSelect from '$lib/components/SearchableSelect.svelte';
 	import { getAccounts } from '$features/cash-accounts/api';
 	import { getBanks } from '$features/bank-accounts/api';
-	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection, completeOperatorVisaWork } from '$features/suppliers/api';
+	import { getSuppliers, createSupplierPayment, approveSupplierPayment, rejectSupplierPayment, updateSupplierPayment, createPurchaseReturn, createSalesReturn, approvePurchaseReturn, rejectPurchaseReturn, approveSalesReturn, rejectSalesReturn, updateBookingProcessingStatus, updateBookingOperationClosed, uploadVisaDocument, finalizeVisaRejection, completeOperatorVisaWork, getBookingSupplierPaymentCancellations } from '$features/suppliers/api';
+	import type { SupplierPaymentCancellationRequestItem } from '$features/suppliers/types';
+	import SupplierPaymentCancelModal from '$features/suppliers/components/SupplierPaymentCancelModal.svelte';
+	import SupplierPaymentCancelReviewModal from '$features/suppliers/components/SupplierPaymentCancelReviewModal.svelte';
 	import { validateSupplierPaymentAgainstPayableSale } from '$features/suppliers/payment-validation';
 	import { fetchAccountsStaff, fetchSalesStaff, fetchOperationalStaff } from '$features/staffs/api/staffs-api';
 	import type { StaffUserResponse } from '$features/staffs/types/staff-types';
@@ -39,8 +42,20 @@
 		FileCheck2,
 		Upload,
 		Eye,
-		Download
+		Download,
+		ShieldAlert,
+		ShieldCheck,
+		XCircle,
+		RotateCcw
 	} from 'lucide-svelte';
+	import {
+		isDealCancelSupportedService,
+		getEntityDealCancellation,
+		type DealCancellationRequestItem
+	} from '$features/deal-cancellations/api';
+	import DealCancelModal from '$features/deal-cancellations/components/DealCancelModal.svelte';
+	import DealCancelReviewModal from '$features/deal-cancellations/components/DealCancelReviewModal.svelte';
+	import { scheduleNavBadgesRefresh } from '$lib/stores/nav-badges';
 	import { currentUser, hasRole } from '$lib/stores/auth';
 	import { toast } from '$lib/stores/toast';
 	import { getSalesPortalFileUrl } from '$lib/config';
@@ -113,6 +128,14 @@
 	let completionLoading = $state(false);
 	let localOperationClosedOverride = $state<boolean | null>(null);
 	let localDealClosedOverride = $state<boolean | null>(null);
+	let dealCancelRequest = $state<DealCancellationRequestItem | null>(null);
+	let showDealCancelModal = $state(false);
+	let dealCancelReviewMode = $state<'approve' | 'reject' | null>(null);
+	let spCancelRequests = $state<SupplierPaymentCancellationRequestItem[]>([]);
+	let spCancelTarget = $state<any>(null);
+	let showSpCancelModal = $state(false);
+	let spCancelReviewTarget = $state<SupplierPaymentCancellationRequestItem | null>(null);
+	let spCancelReviewMode = $state<'approve' | 'reject' | null>(null);
 
 	// Visa Document Upload & Operator Work Complete state (Operations tab)
 	let visaDocumentFile = $state<File | null>(null);
@@ -460,6 +483,83 @@
 		(normBookingProcessingStatus === 'reject pending' || canCompleteOperatorWork)
 	);
 	const isDealCancelledBooking = $derived(normBookingProcessingStatus === 'deal cancelled');
+	const isVisaRejectedBooking = $derived(
+		(serviceType === 'visa' || serviceType === 'visas') &&
+			(normBookingProcessingStatus === 'rejected' || Boolean(sd?.isRejected))
+	);
+	const isDealCancelSupported = $derived(isDealCancelSupportedService(serviceType));
+	const netApprovedSupplierCostForCancel = $derived(Math.max(0, totalPaid - totalPurchaseReturns));
+	const netSupplierPaid = $derived(Math.max(0, totalPaid - totalPurchaseReturns));
+	const effectiveExpectedCost = $derived.by(() => {
+		const direct = Number(sd?.expectedSupplierCost ?? 0);
+		if (direct > 0) return direct;
+		if (sd?.passengers?.length) {
+			const sum = sd.passengers.reduce(
+				(acc: number, p: any) => acc + (Number(p?.expectedSupplierCost) || 0),
+				0
+			);
+			if (sum > 0) return sum;
+		}
+		if (sd?.applicants?.length) {
+			const sum = sd.applicants.reduce(
+				(acc: number, a: any) => acc + (Number(a?.expectedSupplierCost) || 0),
+				0
+			);
+			if (sum > 0) return sum;
+		}
+		if (dealCancelRequest?.status?.toLowerCase() === 'approved') {
+			return Number(dealCancelRequest.approvedSupplierCost ?? 0);
+		}
+		return 0;
+	});
+	const cancellationOrRejectionFee = $derived.by(() => {
+		if (dealCancelRequest?.status?.toLowerCase() === 'approved') {
+			return Number(dealCancelRequest.additionalDeduction ?? 0);
+		}
+		if (isDealCancelledBooking || isVisaRejectedBooking) {
+			return Number(sd?.rejectionFee ?? sd?.profit ?? 0);
+		}
+		return 0;
+	});
+	const cancellationOrRejectionRefund = $derived.by(() => {
+		if (dealCancelRequest?.status?.toLowerCase() === 'approved') {
+			return Number(dealCancelRequest.recreditAmount ?? 0);
+		}
+		if (!isDealCancelledBooking && !isVisaRejectedBooking) return 0;
+		const payable = Number(sd?.payableAmount ?? 0);
+		const absorbedCost =
+			hasSettledSupplierPayments || totalPaid > 0 ? netSupplierPaid : effectiveExpectedCost;
+		return Math.max(
+			0,
+			payable - absorbedCost - Math.max(0, cancellationOrRejectionFee) - totalSalesReturns
+		);
+	});
+	const totalCustomerRefunds = $derived(totalSalesReturns + cancellationOrRejectionRefund);
+	const netRetainedSale = $derived(Math.max(0, Number(sd?.payableAmount ?? 0) - totalCustomerRefunds));
+	const hasPendingDealCancel = $derived(dealCancelRequest?.status?.toLowerCase() === 'pending');
+	const canRequestDealCancel = $derived.by(() => {
+		if (!isDealCancelSupported || !sd) return false;
+		if (!isPaymentSuccessful || isOperationClosed || isDealClosed || isDealCancelledBooking) return false;
+		if (hasPendingDealCancel) return false;
+		if (!sd?.headId && !sd?.agentId) return false;
+		const st = normBookingProcessingStatus;
+		return (
+			st === '' ||
+			st === 'pending' ||
+			st === 'pending approval' ||
+			st === 'processing' ||
+			st === 'in progress' ||
+			st === 'under review' ||
+			st === 'document update requested' ||
+			st === 'documents resubmitted' ||
+			st === 'operator work complete' ||
+			st === 'govt portal processing' ||
+			st === 'confirmed' ||
+			st === 'approved' ||
+			st === 'success' ||
+			st === 'completed'
+		);
+	});
 
 	const dealCloseConfirmMessage = $derived.by(() => {
 		const normSvc = (serviceType || '').trim().toLowerCase();
@@ -505,25 +605,29 @@
 	);
 
 	const calculatedProfit = $derived.by(() => {
-		const isVisaService = serviceType === 'visa' || serviceType === 'visas';
-		if (isDealCancelledBooking) {
-			return isVisaService ? (sd?.rejectionFee ?? sd?.profit ?? 0) : 0;
+		if (isDealCancelledBooking || isVisaRejectedBooking) {
+			return cancellationOrRejectionFee;
 		}
-		if (sd?.isInhouse) return 0;
-		if (isVisaService && (normBookingProcessingStatus === 'rejected' || sd?.isRejected)) {
-			return sd?.rejectionFee ?? 0;
-		}
-		// If supplier payouts have been settled/approved (including when settled at 0):
+		const payable = Number(sd?.payableAmount ?? 0);
+		// Settled supplier payouts take precedence even when legacy isInhouse flag is set
 		if (hasSettledSupplierPayments || totalPaid > 0) {
-			const effectiveCost = totalPaid - totalPurchaseReturns;
-			return (sd?.payableAmount ?? 0) - totalSalesReturns - effectiveCost;
+			return payable - totalSalesReturns - netSupplierPaid;
 		}
-		// If expected supplier cost was explicitly provided (> 0):
-		if ((sd?.expectedSupplierCost ?? 0) > 0) {
-			return (sd?.payableAmount ?? 0) - totalSalesReturns - sd.expectedSupplierCost;
+		// Explicitly entered expected supplier cost takes precedence over isInhouse flag
+		if (effectiveExpectedCost > 0) {
+			return payable - totalSalesReturns - effectiveExpectedCost;
 		}
-		// When supplier cost is not yet entered/settled, profit is 0 (not full payable sale):
+		// True in-house or uncosted bookings until supplier cost is entered/settled
 		return 0;
+	});
+
+	const profitBasisLabel = $derived.by(() => {
+		if (isDealCancelledBooking) return 'Deduction kept';
+		if (isVisaRejectedBooking) return 'Rejection fee';
+		if (hasSettledSupplierPayments || totalPaid > 0) return 'Based on settled cost';
+		if (effectiveExpectedCost > 0) return 'Estimated (expected cost)';
+		if (sd?.isInhouse) return 'In-house booking';
+		return 'Pending supplier cost';
 	});
 
 	function supplierMatchesServiceType(supplier: any, sType: string): boolean {
@@ -1104,17 +1208,43 @@
 	async function fetchDetail() {
 		loading = true;
 		error = null;
+		dealCancelRequest = null;
+		spCancelRequests = [];
 		try {
 			const segment = getSegment(serviceType);
 			const res = await apiFetch<any>(`api/sales-entries/${segment}/${bookingId}`);
 			detail = res;
 
-			const tasks: Promise<any>[] = [loadCashAccounts(), loadBanks(), loadSuppliersList(), loadHeadsAndAgents(), loadSystemUsers()];
+			const tasks: Promise<any>[] = [
+				loadCashAccounts(),
+				loadBanks(),
+				loadSuppliersList(),
+				loadHeadsAndAgents(),
+				loadSystemUsers(),
+				getBookingSupplierPaymentCancellations(
+					serviceType,
+					String(bookingId),
+					res?.serviceDetails?.documentNumber ?? null
+				)
+					.then((items) => {
+						spCancelRequests = items || [];
+					})
+					.catch(() => {})
+			];
 			if (segment === 'visa') {
 				tasks.push(
 					getVisaCountries(true)
 						.then((countries) => {
 							visaCountries = countries || [];
+						})
+						.catch(() => {})
+				);
+			}
+			if (isDealCancelSupportedService(serviceType)) {
+				tasks.push(
+					getEntityDealCancellation(serviceType, Number(bookingId))
+						.then((req) => {
+							dealCancelRequest = req;
 						})
 						.catch(() => {})
 				);
@@ -1426,7 +1556,33 @@
 			return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
 		if (s.includes('pending') || s === 'processing' || s === 'in progress' || s === 'draft')
 			return 'bg-amber-50 text-amber-700 border border-amber-200';
+		if (s === 'cancelled')
+			return 'bg-slate-100 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
 		return 'bg-red-50 text-red-700 border border-red-200';
+	}
+
+	function getPendingSpCancelRequest(spId: number): SupplierPaymentCancellationRequestItem | undefined {
+		return spCancelRequests.find(
+			(r) => Number(r.supplierPaymentId) === Number(spId) && (r.status || '').toLowerCase() === 'pending'
+		);
+	}
+
+	function canCancelSupplierPayment(sp: any): boolean {
+		if (!sp || isDealClosed || isDealCancelledBooking || isVisaRejectedBooking) return false;
+		if ((sp.status ?? '').toLowerCase() !== 'approved') return false;
+		if (sp.isWalkIn || !sp.supplierId || Number(sp.supplierId) <= 0) return false;
+		const pm = (sp.paymentMethod ?? '').toLowerCase();
+		if (!pm.includes('wallet') && !pm.includes('credit')) return false;
+		if (getPendingSpCancelRequest(sp.id)) return false;
+
+		const supId = Number(sp.supplierId);
+		const approvedForSup = (detail?.supplierPayments ?? [])
+			.filter((p: any) => (p.status ?? '').toLowerCase() === 'approved' && Number(p.supplierId) === supId)
+			.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+		const returnsForSup = (detail?.purchaseReturns ?? [])
+			.filter((r: any) => (r.status ?? '').toLowerCase() === 'approved' && Number(r.supplierId) === supId)
+			.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
+		return approvedForSup - returnsForSup + 0.0001 >= (Number(sp.amount) || 0);
 	}
 
 	const tabs = [
@@ -1489,6 +1645,20 @@
 					</Button>
 				{/if}
 			{/if}
+			{#if canRequestDealCancel}
+				<Button
+					variant="outline"
+					class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs border-rose-400 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300 font-semibold"
+					onclick={() => (showDealCancelModal = true)}
+					disabled={actionLoading || completionLoading}
+				>
+					<ShieldAlert class="h-3.5 w-3.5" /> Deal Cancel
+				</Button>
+			{:else if isDealCancelSupported && hasPendingDealCancel}
+				<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700">
+					<Clock class="h-3.5 w-3.5" /> Deal Cancel Pending
+				</span>
+			{/if}
 			<Button variant="outline" class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs" onclick={fetchDetail}>
 				<RefreshCw class="h-3.5 w-3.5" /> Reload
 			</Button>
@@ -1535,6 +1705,75 @@
 		</div>
 
 		
+		<!-- Deal Cancellation Banners -->
+		{#if isDealCancelSupported && dealCancelRequest && dealCancelRequest.status === 'Pending'}
+			<div class="bg-amber-500/10 border-2 border-amber-500/35 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
+				<div class="flex items-start gap-3">
+					<div class="p-2.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-xl shrink-0">
+						<ShieldAlert class="h-5 w-5" />
+					</div>
+					<div>
+						<h3 class="font-bold text-foreground text-sm flex items-center gap-2 flex-wrap">
+							<span>Deal Cancellation Request Pending Approval</span>
+							<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-200 text-amber-900">
+								Requested by {dealCancelRequest.requestedByName}
+							</span>
+						</h3>
+						<p class="text-muted-foreground mt-0.5 leading-relaxed">
+							Payable: <strong class="font-mono text-foreground">{Number(dealCancelRequest.payableAmount).toFixed(3)} BHD</strong>
+							· Approved Supplier Cost: <strong class="font-mono text-foreground">{Number(dealCancelRequest.approvedSupplierCost).toFixed(3)} BHD</strong>
+							· Estimated Recredit: <strong class="font-mono text-emerald-700 dark:text-emerald-300">{Number(dealCancelRequest.recreditAmount).toFixed(3)} BHD</strong>
+							to {dealCancelRequest.clientType === 'agent' ? 'Agent' : 'Customer Head'} <strong>{dealCancelRequest.recipientName}</strong>.
+							{#if dealCancelRequest.reason}
+								<br />Reason: <em>"{dealCancelRequest.reason}"</em>
+							{/if}
+						</p>
+					</div>
+				</div>
+				{#if hasRole('master_accountant')}
+					<div class="flex items-center gap-2 shrink-0">
+						<Button
+							onclick={() => (dealCancelReviewMode = 'reject')}
+							variant="outline"
+							class="h-8.5 px-3 rounded-xl text-xs font-semibold cursor-pointer border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300"
+						>
+							<XCircle class="h-3.5 w-3.5 mr-1.5" /> Reject
+						</Button>
+						<Button
+							onclick={() => (dealCancelReviewMode = 'approve')}
+							class="h-8.5 px-3.5 rounded-xl text-xs font-semibold cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white"
+						>
+							<ShieldCheck class="h-3.5 w-3.5 mr-1.5" /> Approve & Recredit
+						</Button>
+					</div>
+				{/if}
+			</div>
+		{:else if isDealCancelledBooking}
+			<div class="bg-rose-500/10 border-2 border-rose-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
+				<div class="flex items-start gap-3">
+					<div class="p-2.5 bg-rose-500/20 text-rose-700 dark:text-rose-300 rounded-xl shrink-0">
+						<ShieldAlert class="h-5 w-5" />
+					</div>
+					<div>
+						<h3 class="font-bold text-foreground text-sm flex items-center gap-2">
+							<span>Deal Cancelled</span>
+							<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-200 text-rose-900">Cancelled &amp; Recredited</span>
+						</h3>
+						<p class="text-muted-foreground mt-0.5 leading-relaxed">
+							This booking has been deal cancelled and its remaining balance has been recredited.
+							{#if dealCancelRequest && dealCancelRequest.status === 'Approved'}
+								Recredited <strong class="font-mono text-emerald-700 dark:text-emerald-300">{Number(dealCancelRequest.recreditAmount).toFixed(3)} BHD</strong>
+								{#if dealCancelRequest.additionalDeduction > 0}
+									(Retained Deduction: <strong class="font-mono text-foreground">{Number(dealCancelRequest.additionalDeduction).toFixed(3)} BHD</strong>)
+								{/if}
+								to {dealCancelRequest.recipientName}.
+							{/if}
+						</p>
+					</div>
+				</div>
+			</div>
+		{/if}
+
 		<!-- Operation Closed Notice Banner -->
 		{#if isOperationClosed}
 			<div class="bg-amber-500/10 border-2 border-amber-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
@@ -1989,9 +2228,9 @@
 				<div class="grid grid-cols-2 md:grid-cols-4 gap-4">
 					{#each [
 						{ label: 'Payable Sale', value: sd.payableAmount, cls: 'text-foreground' },
-						{ label: 'Expected Cost', value: sd.expectedSupplierCost ?? 0, cls: 'text-muted-foreground' },
-						{ label: 'Markup Margin', value: calculatedProfit, cls: calculatedProfit > 0 ? 'text-emerald-600' : 'text-muted-foreground' },
-						{ label: isDealCancelledBooking ? 'Cancellation Deduction' : 'Rejection Fee', value: sd.rejectionFee ?? 0, cls: isDealCancelledBooking ? 'text-emerald-600' : 'text-red-600' }
+						{ label: 'Expected Cost', value: effectiveExpectedCost, cls: 'text-muted-foreground' },
+						{ label: 'Markup Margin', value: calculatedProfit, cls: calculatedProfit > 0 ? 'text-emerald-600' : (calculatedProfit < 0 ? 'text-rose-600' : 'text-muted-foreground') },
+						{ label: isDealCancelledBooking ? 'Cancellation Deduction' : 'Rejection Fee', value: cancellationOrRejectionFee || (sd.rejectionFee ?? 0), cls: isDealCancelledBooking ? 'text-emerald-600' : 'text-red-600' }
 					] as item}
 						<div class="bg-muted/30 rounded-xl p-4 text-center space-y-1">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">{item.label}</p>
@@ -2206,30 +2445,51 @@
 						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 border-l-primary">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Payable Sale Amount</p>
 							<p class="text-base font-bold font-mono text-foreground"><MoneyDisplay amount={sd.payableAmount ?? 0} /></p>
+							{#if totalCustomerRefunds > 0}
+								<p class="text-[10px] text-muted-foreground font-mono">Net Sale: <MoneyDisplay amount={netRetainedSale} /></p>
+							{/if}
 						</div>
 						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Expected Cost</p>
-							<p class="text-base font-bold font-mono text-foreground"><MoneyDisplay amount={sd.expectedSupplierCost ?? 0} /></p>
+							<p class="text-base font-bold font-mono text-foreground"><MoneyDisplay amount={effectiveExpectedCost} /></p>
+							{#if isDealCancelledBooking || isVisaRejectedBooking}
+								<p class="text-[10px] text-muted-foreground">Govt/supplier fee kept</p>
+							{:else if sd?.isInhouse && effectiveExpectedCost === 0}
+								<p class="text-[10px] text-muted-foreground">In-house</p>
+							{:else if effectiveExpectedCost === 0}
+								<p class="text-[10px] text-muted-foreground">Not entered</p>
+							{/if}
 						</div>
 						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 border-l-rose-500">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Total Settled (Paid)</p>
 							<p class="text-base font-bold font-mono text-rose-600"><MoneyDisplay amount={totalPaid} /></p>
+							{#if totalPurchaseReturns > 0}
+								<p class="text-[10px] text-muted-foreground font-mono">Net Paid: <MoneyDisplay amount={netSupplierPaid} /></p>
+							{/if}
 						</div>
 						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 border-l-emerald-500">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Purchase Returns (Refunds)</p>
 							<p class="text-base font-bold font-mono text-emerald-600"><MoneyDisplay amount={totalPurchaseReturns} /></p>
 						</div>
 						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 border-l-sky-500">
-							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Sales Returns (Cust Refunds)</p>
-							<p class="text-base font-bold font-mono text-sky-600"><MoneyDisplay amount={totalSalesReturns} /></p>
+							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Customer Refunds</p>
+							<p class="text-base font-bold font-mono text-sky-600"><MoneyDisplay amount={totalCustomerRefunds} /></p>
+							{#if cancellationOrRejectionRefund > 0}
+								<p class="text-[10px] text-muted-foreground leading-tight">
+									{isDealCancelledBooking ? 'Deal cancel' : 'Rejection'} refund{totalSalesReturns > 0 ? ' + returns' : ''}
+								</p>
+							{:else if totalSalesReturns > 0}
+								<p class="text-[10px] text-muted-foreground">Sales returns</p>
+							{/if}
 						</div>
-						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 {(hasSettledSupplierPayments || totalPaid > 0) ? (calculatedProfit >= 0 ? 'border-l-emerald-500 bg-emerald-500/5' : 'border-l-rose-500 bg-rose-500/5') : (calculatedProfit > 0 ? 'border-l-emerald-500/70 bg-emerald-500/5' : 'border-l-muted-foreground/30')}">
+						<div class="bg-card border border-border rounded-2xl p-4 space-y-1 shadow-xs border-l-4 {(hasSettledSupplierPayments || totalPaid > 0 || isDealCancelledBooking || isVisaRejectedBooking) ? (calculatedProfit >= 0 ? 'border-l-emerald-500 bg-emerald-500/5' : 'border-l-rose-500 bg-rose-500/5') : (calculatedProfit > 0 ? 'border-l-emerald-500/70 bg-emerald-500/5' : 'border-l-muted-foreground/30')}">
 							<p class="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">
 								Profit
 							</p>
-							<p class="text-base font-bold font-mono {(hasSettledSupplierPayments || totalPaid > 0) ? (calculatedProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400') : (calculatedProfit > 0 ? 'text-emerald-600/80 dark:text-emerald-400/80' : 'text-foreground')}">
+							<p class="text-base font-bold font-mono {(hasSettledSupplierPayments || totalPaid > 0 || isDealCancelledBooking || isVisaRejectedBooking) ? (calculatedProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400') : (calculatedProfit > 0 ? 'text-emerald-600/80 dark:text-emerald-400/80' : 'text-foreground')}">
 								<MoneyDisplay amount={calculatedProfit} />
 							</p>
+							<p class="text-[10px] text-muted-foreground leading-tight">{profitBasisLabel}</p>
 						</div>
 					</div>
 
@@ -2341,7 +2601,56 @@
 													{/if}
 												</div>
 											{:else}
-												<span class="text-muted-foreground text-[11px]">—</span>
+												{@const pendingCancelReq = getPendingSpCancelRequest(sp.id)}
+												{#if pendingCancelReq}
+													<div class="flex items-center gap-1.5 flex-wrap">
+														<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-700 border border-amber-500/20">
+															Cancel Pending
+														</span>
+														{#if hasRole('master_accountant')}
+															<button
+																type="button"
+																class="px-2 py-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer"
+																onclick={() => {
+																	spCancelReviewTarget = pendingCancelReq;
+																	spCancelReviewMode = 'approve';
+																}}
+															>
+																Approve Cancel
+															</button>
+															<button
+																type="button"
+																class="px-2 py-1 text-[11px] font-semibold border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+																onclick={() => {
+																	spCancelReviewTarget = pendingCancelReq;
+																	spCancelReviewMode = 'reject';
+																}}
+															>
+																Reject
+															</button>
+														{/if}
+													</div>
+												{:else if canCancelSupplierPayment(sp)}
+													<button
+														type="button"
+														class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 border border-rose-500/20 cursor-pointer transition-colors"
+														onclick={() => {
+															spCancelTarget = sp;
+															showSpCancelModal = true;
+														}}
+													>
+														<RotateCcw class="h-3 w-3" /> Cancel
+													</button>
+												{:else if (sp.status ?? '').toLowerCase() === 'cancelled'}
+													<span
+														class="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"
+														title={sp.cancellationReason || 'Recredited to supplier wallet'}
+													>
+														Wallet Recredited
+													</span>
+												{:else}
+													<span class="text-muted-foreground text-[11px]">—</span>
+												{/if}
 											{/if}
 										</td>
 									</tr>
@@ -3230,4 +3539,67 @@
 	isDestructive={true}
 	onConfirm={handleLockOperation}
 	onCancel={() => (showLockOperationModal = false)}
+/>
+
+{#if isDealCancelSupported && sd}
+	<DealCancelModal
+		bind:open={showDealCancelModal}
+		serviceType={serviceType}
+		entityId={Number(bookingId)}
+		documentNumber={sd.documentNumber ?? null}
+		clientType={sd.clientType ?? 'customer'}
+		recipientName={isAgent ? (sd.agent ?? 'Agent') : (sd.headName ?? 'Customer Head')}
+		payableAmount={Number(sd.payableAmount ?? 0)}
+		approvedSupplierCost={netApprovedSupplierCostForCancel}
+		isMasterAccountant={hasRole('master_accountant')}
+		onSubmitted={async () => {
+			scheduleNavBadgesRefresh(300);
+			await fetchDetail();
+		}}
+		onClose={() => (showDealCancelModal = false)}
+	/>
+
+	<DealCancelReviewModal
+		open={dealCancelReviewMode !== null}
+		mode={dealCancelReviewMode ?? 'approve'}
+		request={dealCancelRequest}
+		onCompleted={async () => {
+			dealCancelReviewMode = null;
+			scheduleNavBadgesRefresh(300);
+			await fetchDetail();
+		}}
+		onClose={() => (dealCancelReviewMode = null)}
+	/>
+{/if}
+
+<SupplierPaymentCancelModal
+	bind:open={showSpCancelModal}
+	payment={spCancelTarget}
+	supplierName={spCancelTarget ? getSupplierLabel(spCancelTarget.supplierId, spCancelTarget) : ''}
+	isMasterAccountant={hasRole('master_accountant')}
+	onSubmitted={async () => {
+		spCancelTarget = null;
+		scheduleNavBadgesRefresh(300);
+		await fetchDetail();
+	}}
+	onClose={() => {
+		showSpCancelModal = false;
+		spCancelTarget = null;
+	}}
+/>
+
+<SupplierPaymentCancelReviewModal
+	open={spCancelReviewMode !== null}
+	mode={spCancelReviewMode ?? 'approve'}
+	request={spCancelReviewTarget}
+	onCompleted={async () => {
+		spCancelReviewMode = null;
+		spCancelReviewTarget = null;
+		scheduleNavBadgesRefresh(300);
+		await fetchDetail();
+	}}
+	onClose={() => {
+		spCancelReviewMode = null;
+		spCancelReviewTarget = null;
+	}}
 />
