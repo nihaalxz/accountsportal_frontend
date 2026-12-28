@@ -827,10 +827,20 @@
 					<p class="text-sm font-medium text-foreground whitespace-pre-wrap leading-relaxed">{record.reason || '—'}</p>
 				</div>
 			{:else if rawCategory === 'sales-return'}
-				<div class="grid grid-cols-1 {record.externalReference ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4">
+				<div class="grid grid-cols-1 {record.externalReference ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-4">
 					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
 						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Recipient Account</span>
 						<span class="text-sm font-bold text-foreground break-words">{getRecipientLabel(record.recipientType, record.recipientId, record.recipientName)}</span>
+					</div>
+					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
+						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{(record.sourceAccountId || record.sourceBankId) ? 'Refund Source Channel' : 'Refund Credit Destination'}</span>
+						<span class="text-sm font-semibold text-foreground break-words">
+							{#if record.sourceBankId || record.sourceAccountId}
+								{getChannelLabel(record.sourceType, record.sourceAccountId, record.sourceBankId)}
+							{:else}
+								{(record.recipientType || '').toLowerCase() === 'agent' ? 'Agent Wallet' : "Head's Wallet"}
+							{/if}
+						</span>
 					</div>
 					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
 						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Sale Reference</span>

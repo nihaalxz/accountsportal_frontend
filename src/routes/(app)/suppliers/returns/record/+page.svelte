@@ -910,7 +910,7 @@
 				serviceId: d.documentNumber || String(srSelectedBookingId),
 				amount: srAmount,
 				returnReason: srReason.trim() || 'Sales Return Customer Refund',
-				sourceType: 'account',
+				sourceType: 'wallet',
 				sourceId: '',
 				serviceType: srServiceType
 			};

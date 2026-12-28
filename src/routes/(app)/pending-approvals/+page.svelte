@@ -451,6 +451,17 @@
 		return method || 'Cash / Bank Account';
 	}
 
+	function getSalesReturnChannelLabel(sr: any): string {
+		if (sr?.sourceBankId) {
+			return getPaymentChannelLabel('bank', null, sr.sourceBankId);
+		}
+		if (sr?.sourceAccountId) {
+			return getPaymentChannelLabel('cash', sr.sourceAccountId, null);
+		}
+		const recType = (sr?.recipientType || '').toLowerCase();
+		return recType === 'agent' ? 'Agent Wallet' : "Head's Wallet";
+	}
+
 	async function loadStaticLookups(force = false) {
 		if (lookupsLoaded && !force) return;
 		const [suppliersRes, staffRes, agentsRes, headersRes, cashRes, banksRes] = await Promise.all([
@@ -1695,7 +1706,7 @@
 					sr.documentNumber || `SR-${sr.id}`,
 					getRecipientLabel(sr.recipientType, sr.recipientId, sr),
 					sr.amount.toFixed(3),
-					getPaymentChannelLabel(sr.sourceType || 'cash', sr.sourceAccountId, sr.sourceBankId),
+					getSalesReturnChannelLabel(sr),
 					sr.reason || sr.originalSaleReference || 'Sales return refund',
 					getUserLabel(sr.requestedByUserId, sr.creatorName || sr.requestedByName),
 					formatDateTime(sr.requestedAt || sr.createdAt),
@@ -3835,8 +3846,8 @@
 								</span>
 							</div>
 							<div>
-								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Refund Source Channel</span>
-								<span class="font-semibold text-foreground">{getPaymentChannelLabel(sr.sourceType || 'cash', sr.sourceAccountId, sr.sourceBankId)}</span>
+								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">{(sr.sourceAccountId || sr.sourceBankId) ? 'Refund Source Channel' : 'Refund Credit Destination'}</span>
+								<span class="font-semibold text-foreground">{getSalesReturnChannelLabel(sr)}</span>
 							</div>
 							<div>
 								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Reason / Reference</span>
