@@ -10,7 +10,7 @@
 	import { toast } from '$lib/stores/toast';
 	import {
 		Users, RefreshCw, Plus, Pencil, X, ShieldCheck, Wallet,
-		Clock, Check, Trash2, AlertTriangle, Tag, ArrowRight, CornerDownRight, MessageSquare, Search
+		Clock, Check, Trash2, AlertTriangle, Tag, ArrowRight, CornerDownRight, MessageSquare, Search, Power
 	} from 'lucide-svelte';
 	import {
 		getPurchaseReturns,
@@ -18,7 +18,8 @@
 		rejectPurchaseReturn,
 		getSalesReturns,
 		approveSalesReturn,
-		rejectSalesReturn
+		rejectSalesReturn,
+		toggleSupplierStatus
 	} from '$features/suppliers/api';
 	import type {
 		PurchaseReturnResponse,
@@ -32,6 +33,7 @@
 		code: string;
 		wallet: number;
 		isVerified: boolean;
+		isActive: boolean;
 		categories: string[];
 		createdAt: string;
 	}
@@ -288,6 +290,23 @@
 			await loadPending();
 		} catch (err: any) {
 			toast.error(err.message || 'Rejection failed.');
+		} finally {
+			actioningId = null;
+		}
+	}
+
+	async function handleToggleSupplierStatus(s: SupplierResponse) {
+		if (!hasRole('master_accountant')) {
+			toast.error('Only a Master Accountant can activate or deactivate suppliers.');
+			return;
+		}
+		actioningId = s.id;
+		try {
+			const res = await toggleSupplierStatus(s.id);
+			toast.success(res.message || `Supplier "${s.name}" status updated.`);
+			await loadSuppliers();
+		} catch (err: any) {
+			toast.error(err.message || 'Failed to update supplier status.');
 		} finally {
 			actioningId = null;
 		}
@@ -798,7 +817,8 @@
 							<th class="p-4">Name</th>
 							<th class="p-4">Categories</th>
 							<th class="p-4 w-36 text-right">Wallet Balance</th>
-							<th class="p-4 w-20 text-center">Actions</th>
+							<th class="p-4 w-24">Status</th>
+							<th class="p-4 w-28 text-center">Actions</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-border/50">
@@ -818,6 +838,18 @@
 								<td class="p-4 text-right font-mono font-bold {s.wallet > 0 ? 'text-emerald-600' : s.wallet < 0 ? 'text-rose-500' : 'text-muted-foreground'}">
 									{s.wallet > 0 ? '+' : ''}<MoneyDisplay amount={s.wallet} />
 								</td>
+								<td class="p-4">
+									<span
+										class={[
+											'inline-flex items-center gap-1 font-semibold rounded-full border text-[10px] px-2 py-0.5',
+											s.isActive !== false
+												? 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:text-emerald-400 dark:bg-emerald-950/40 dark:border-emerald-800'
+												: 'text-muted-foreground bg-muted border-border'
+										].join(' ')}
+									>
+										{s.isActive !== false ? 'Active' : 'Inactive'}
+									</span>
+								</td>
 								<td class="p-4 text-center">
 									<div class="flex items-center justify-center gap-1.5">
 										<button onclick={() => goto(`/suppliers/${s.id}`)} class="p-1.5 hover:bg-primary/10 text-primary rounded-lg transition-colors cursor-pointer" title="View wallet">
@@ -826,6 +858,19 @@
 										{#if hasRole('master_accountant')}
 											<button onclick={() => startEdit(s)} class="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer" title="Edit supplier">
 												<Pencil class="h-3.5 w-3.5" />
+											</button>
+											<button
+												onclick={() => handleToggleSupplierStatus(s)}
+												disabled={actioningId === s.id}
+												class={[
+													'p-1.5 rounded-lg border cursor-pointer disabled:opacity-50',
+													s.isActive !== false
+														? 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
+														: 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
+												].join(' ')}
+												title={s.isActive !== false ? 'Deactivate supplier' : 'Activate supplier'}
+											>
+												<Power class="h-3.5 w-3.5" />
 											</button>
 										{/if}
 									</div>

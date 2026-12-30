@@ -21,6 +21,29 @@ export async function fetchHrStaff(): Promise<StaffUserResponse[]> {
 	return res || [];
 }
 
+export async function fetchOtherStaff(): Promise<StaffUserResponse[]> {
+	const res = await apiFetch<StaffUserResponse[]>('api/staffs/other');
+	return res || [];
+}
+
+export async function createOtherStaff(data: {
+	name: string;
+	email?: string | null;
+	role: string;
+}): Promise<StaffUserResponse> {
+	return await apiFetch<StaffUserResponse>('api/staffs/other', {
+		method: 'POST',
+		body: JSON.stringify(data)
+	});
+}
+
+export async function updateOtherStaffRole(id: number, role: string): Promise<{ message: string }> {
+	return await apiFetch<{ message: string }>(`api/staffs/other/${id}/role`, {
+		method: 'PUT',
+		body: JSON.stringify({ role })
+	});
+}
+
 export async function createHrStaff(data: {
 	name: string;
 	email: string;

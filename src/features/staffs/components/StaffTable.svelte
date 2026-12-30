@@ -11,7 +11,7 @@
 	import ResetPasswordModal from './ResetPasswordModal.svelte';
 	import { Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Pencil, Mail, Target, Power, KeyRound, X, Loader2 } from 'lucide-svelte';
 	import { hasRole, currentUser } from '$lib/stores/auth';
-	import { updateHrStaffRole, updateStaffStatus } from '../api/staffs-api';
+	import { updateHrStaffRole, updateOtherStaffRole, updateStaffStatus } from '../api/staffs-api';
 	import { toast } from '$lib/stores/toast';
 
 	let props = $props<{
@@ -49,6 +49,10 @@
 	let statusConfirmUser = $state<StaffUserResponse | null>(null);
 	let togglingStatusId = $state<number | null>(null);
 
+	let editOtherRoleUser = $state<StaffUserResponse | null>(null);
+	let editOtherRoleValue = $state('');
+	let savingOtherRole = $state(false);
+
 	// Reset page on filter changes
 	$effect(() => {
 		const _q = searchQuery;
@@ -73,6 +77,8 @@
 			}
 		} else if (props.portal === 'operational' && roleFilter !== 'all') {
 			list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
+		} else if (props.portal === 'other' && roleFilter !== 'all') {
+			list = list.filter((u: StaffUserResponse) => (u.role || '').trim().toLowerCase() === roleFilter);
 		}
 
 		if (searchQuery.trim()) {
@@ -80,7 +86,8 @@
 			list = list.filter(
 				(u: StaffUserResponse) =>
 					(u.name && u.name.toLowerCase().includes(q)) ||
-					(u.email && u.email.toLowerCase().includes(q))
+					(u.email && u.email.toLowerCase().includes(q)) ||
+					(u.role && u.role.toLowerCase().includes(q))
 			);
 		}
 
@@ -108,7 +115,41 @@
 		if (p === 'accounts') return 'from-blue-400 to-blue-600';
 		if (p === 'sales') return 'from-emerald-400 to-emerald-600';
 		if (p === 'hr') return 'from-teal-400 to-teal-600';
+		if (p === 'other') return 'from-amber-400 to-orange-600';
 		return 'from-purple-400 to-purple-600';
+	}
+
+	const otherRoleOptions = $derived.by(() => {
+		if (props.portal !== 'other') return [] as string[];
+		const map = new Map<string, string>();
+		for (const u of baseUsers) {
+			const r = (u.role || '').trim();
+			if (!r) continue;
+			const key = r.toLowerCase();
+			if (!map.has(key)) map.set(key, r);
+		}
+		return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+	});
+
+	function openEditOtherRoleModal(u: StaffUserResponse) {
+		editOtherRoleUser = u;
+		editOtherRoleValue = u.role || '';
+	}
+
+	async function saveOtherRole(e: Event) {
+		e.preventDefault();
+		if (!editOtherRoleUser || !editOtherRoleValue.trim()) return;
+		savingOtherRole = true;
+		try {
+			await updateOtherStaffRole(editOtherRoleUser.id, editOtherRoleValue.trim());
+			toast.success(`Role updated for ${editOtherRoleUser.name}.`);
+			editOtherRoleUser = null;
+			props.onRefresh?.();
+		} catch (err: any) {
+			toast.error(err?.message || 'Failed to update role.');
+		} finally {
+			savingOtherRole = false;
+		}
 	}
 
 	let updatingHrId = $state<number | null>(null);
@@ -209,6 +250,7 @@
 					<option value="sales">Sales</option>
 					<option value="operational">Operational</option>
 					<option value="hr">HR</option>
+					<option value="other">Other Staff</option>
 				</select>
 			{/if}
 
@@ -221,6 +263,18 @@
 					<option value="operations">Ops Staff</option>
 					<option value="receptionist">Receptionist</option>
 					<option value="admin">Ops Administrator</option>
+				</select>
+			{/if}
+
+			{#if props.portal === 'other' && otherRoleOptions.length > 0}
+				<select
+					bind:value={roleFilter}
+					class="h-8.5 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none text-foreground cursor-pointer"
+				>
+					<option value="all">All Roles</option>
+					{#each otherRoleOptions as r}
+						<option value={r.toLowerCase()}>{r}</option>
+					{/each}
 				</select>
 			{/if}
 		</div>
@@ -312,7 +366,9 @@
 										{/if}
 										<div class="min-w-0">
 											<p class="font-bold text-foreground truncate">{u.name}</p>
-											<p class="text-[10px] text-muted-foreground truncate font-mono">{u.email}</p>
+											<p class="text-[10px] text-muted-foreground truncate font-mono">
+												{u.email || 'No portal login'}
+											</p>
 										</div>
 									</div>
 								</td>
@@ -405,15 +461,27 @@
 												<span>Email</span>
 											</button>
 
-											<button
-												type="button"
-												onclick={() => openResetPasswordModal(u)}
-												class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-200/80 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-												title="Change Password"
-											>
-												<KeyRound class="h-3 w-3" />
-												<span>Password</span>
-											</button>
+											{#if rowPortal !== 'other'}
+												<button
+													type="button"
+													onclick={() => openResetPasswordModal(u)}
+													class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-200/80 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+													title="Change Password"
+												>
+													<KeyRound class="h-3 w-3" />
+													<span>Password</span>
+												</button>
+											{:else}
+												<button
+													type="button"
+													onclick={() => openEditOtherRoleModal(u)}
+													class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-200/80 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+													title="Edit Staff Role"
+												>
+													<Pencil class="h-3 w-3" />
+													<span>Role</span>
+												</button>
+											{/if}
 
 											{#if props.showOperationalPermissions}
 												<button
@@ -628,6 +696,81 @@
 					</button>
 				</div>
 			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- Edit Other Staff Role Modal -->
+{#if editOtherRoleUser}
+	<div
+		class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+		onclick={(e) => e.target === e.currentTarget && (editOtherRoleUser = null)}
+		onkeydown={(e) => e.key === 'Escape' && (editOtherRoleUser = null)}
+		tabindex="-1"
+		role="dialog"
+		aria-modal="true"
+	>
+		<div class="bg-card border border-border rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+			<div class="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/20">
+				<div>
+					<h2 class="text-sm font-bold text-foreground">Update Staff Role</h2>
+					<p class="text-[10px] text-muted-foreground">{editOtherRoleUser.name}</p>
+				</div>
+				<button
+					type="button"
+					onclick={() => (editOtherRoleUser = null)}
+					class="h-8 w-8 rounded-lg bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
+				>
+					<X class="h-4 w-4" />
+				</button>
+			</div>
+
+			<form onsubmit={saveOtherRole} class="p-6 space-y-4 text-xs">
+				<div class="space-y-1.5">
+					<label for="edit-other-role" class="text-xs font-semibold text-foreground block">
+						Role / Designation <span class="text-destructive">*</span>
+					</label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each ['Software Developer', 'Company Admin', 'Dummy Staff', 'Driver', 'Office Boy'] as preset}
+							<button
+								type="button"
+								onclick={() => (editOtherRoleValue = preset)}
+								class="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer
+									{editOtherRoleValue.trim().toLowerCase() === preset.toLowerCase()
+									? 'border-amber-500 bg-amber-500/15 text-amber-700'
+									: 'border-border bg-background text-muted-foreground hover:text-foreground'}"
+							>
+								{preset}
+							</button>
+						{/each}
+					</div>
+					<input
+						id="edit-other-role"
+						type="text"
+						bind:value={editOtherRoleValue}
+						required
+						class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+					/>
+				</div>
+
+				<div class="pt-3 border-t border-border flex items-center justify-end gap-2">
+					<button
+						type="button"
+						onclick={() => (editOtherRoleUser = null)}
+						disabled={savingOtherRole}
+						class="h-9 px-4 rounded-xl border border-border bg-background text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+					>
+						Cancel
+					</button>
+					<button
+						type="submit"
+						disabled={savingOtherRole || !editOtherRoleValue.trim()}
+						class="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 cursor-pointer disabled:opacity-60"
+					>
+						{savingOtherRole ? 'Saving...' : 'Save Role'}
+					</button>
+				</div>
+			</form>
 		</div>
 	</div>
 {/if}

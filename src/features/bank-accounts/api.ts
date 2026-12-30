@@ -8,7 +8,8 @@ import type {
 	BankResponse,
 	CreateBankRequest,
 	UpdateBankRequest,
-	BankToggleStatusResponse
+	BankToggleStatusResponse,
+	BankOperationsVisibilityResponse
 } from './types';
 
 /**
@@ -62,6 +63,20 @@ export async function toggleBankStatus(
 	signal?: AbortSignal
 ): Promise<BankToggleStatusResponse> {
 	return apiFetch<BankToggleStatusResponse>(`/api/bank/${id}/toggle-status`, {
+		method: 'POST',
+		signal
+	});
+}
+
+/**
+ * Toggles whether a bank account appears in the Operations Portal.
+ * POST /api/bank/{id}/toggle-operations-visibility (RequireMasterAccountant)
+ */
+export async function toggleBankOperationsVisibility(
+	id: number,
+	signal?: AbortSignal
+): Promise<BankOperationsVisibilityResponse> {
+	return apiFetch<BankOperationsVisibilityResponse>(`/api/bank/${id}/toggle-operations-visibility`, {
 		method: 'POST',
 		signal
 	});

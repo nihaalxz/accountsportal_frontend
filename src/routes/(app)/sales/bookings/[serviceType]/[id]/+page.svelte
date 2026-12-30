@@ -1601,69 +1601,79 @@
 
 <div class="space-y-6 print:space-y-2">
 	<!-- Page Header -->
-	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 print:hidden">
-		<div class="flex items-center gap-3">
+	<div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 print:hidden">
+		<div class="flex items-start sm:items-center gap-3 min-w-0 flex-1">
 			<Button
 				variant="outline"
-				class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs"
+				class="h-9 px-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
 				onclick={() => goto(`/sales/bookings/${serviceType}`)}
 			>
-				<ArrowLeft class="h-3.5 w-3.5" /> Back to {serviceLabel(serviceType)}s
+				<ArrowLeft class="h-3.5 w-3.5 shrink-0" />
+				<span>Back to {serviceLabel(serviceType)}s</span>
 			</Button>
-			<div>
-				<h1 class="text-xl font-bold text-foreground capitalize">
-					{serviceLabel(serviceType)} <span class="font-mono text-primary">{sd?.documentNumber || bookingId}</span>
+			<div class="min-w-0 flex-1">
+				<h1 class="text-xl font-bold text-foreground capitalize flex items-center gap-2 flex-wrap">
+					<span>{serviceLabel(serviceType)}</span>
+					<span class="font-mono text-primary">{sd?.documentNumber || bookingId}</span>
 				</h1>
 				{#if sd}
-					<p class="text-xs text-muted-foreground mt-0.5">
-						{isAgent ? `Agent: ${sd.agent ?? '—'}` : `Head: ${sd.headName ?? '—'}`}
-						&nbsp;•&nbsp;
-						<span class="capitalize font-medium">{sd.clientType}</span>
+					<p class="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 min-w-0" title="{isAgent ? `Agent: ${sd.agent ?? '—'}` : `Head: ${sd.headName ?? '—'}`} • {sd.clientType}">
+						<span class="truncate">
+							{isAgent ? `Agent: ${sd.agent ?? '—'}` : `Head: ${sd.headName ?? '—'}`}
+						</span>
+						<span class="shrink-0">•</span>
+						<span class="capitalize font-medium shrink-0">{sd.clientType}</span>
 					</p>
 				{/if}
 			</div>
 		</div>
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0 xl:justify-end">
 			{#if hasRole('master_accountant')}
 				{#if isOperationClosed}
 					<Button
 						variant="outline"
-						class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs border-amber-400 bg-amber-100 hover:bg-amber-200 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold"
+						class="h-9 px-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs border-amber-400 bg-amber-100 hover:bg-amber-200 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold whitespace-nowrap shrink-0"
 						onclick={() => (showUnlockOperationModal = true)}
 						disabled={actionLoading || completionLoading}
 					>
-						<Unlock class="h-3.5 w-3.5 text-amber-700 dark:text-amber-400" /> Unlock Operation
+						<Unlock class="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
+						<span>Unlock Operation</span>
 					</Button>
 				{:else}
 					<Button
 						variant="outline"
-						class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs border-slate-300 hover:bg-slate-100 text-slate-700 font-medium"
+						class="h-9 px-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs border-slate-300 hover:bg-slate-100 text-slate-700 font-medium whitespace-nowrap shrink-0"
 						onclick={() => (showLockOperationModal = true)}
 						disabled={actionLoading || completionLoading}
 					>
-						<Lock class="h-3.5 w-3.5 text-slate-600" /> Lock Operation
+						<Lock class="h-3.5 w-3.5 text-slate-600 shrink-0" />
+						<span>Lock Operation</span>
 					</Button>
 				{/if}
 			{/if}
 			{#if canRequestDealCancel}
 				<Button
 					variant="outline"
-					class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs border-rose-400 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300 font-semibold"
+					class="h-9 px-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs border-rose-400 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300 font-semibold whitespace-nowrap shrink-0"
 					onclick={() => (showDealCancelModal = true)}
 					disabled={actionLoading || completionLoading}
 				>
-					<ShieldAlert class="h-3.5 w-3.5" /> Deal Cancel
+					<ShieldAlert class="h-3.5 w-3.5 shrink-0" />
+					<span>Deal Cancel</span>
 				</Button>
 			{:else if isDealCancelSupported && hasPendingDealCancel}
-				<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700">
-					<Clock class="h-3.5 w-3.5" /> Deal Cancel Pending
+				<span class="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700 whitespace-nowrap shrink-0">
+					<Clock class="h-3.5 w-3.5 shrink-0" />
+					<span>Deal Cancel Pending</span>
 				</span>
 			{/if}
-			<Button variant="outline" class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs" onclick={fetchDetail}>
-				<RefreshCw class="h-3.5 w-3.5" /> Reload
+			<Button variant="outline" class="h-9 px-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0" onclick={fetchDetail}>
+				<RefreshCw class="h-3.5 w-3.5 shrink-0" />
+				<span>Reload</span>
 			</Button>
-			<Button variant="default" class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs bg-primary text-primary-foreground" onclick={() => previewDocument('invoice', getInvoiceEntityType(serviceType), bookingId)}>
-				<Printer class="h-3.5 w-3.5" /> Print Invoice
+			<Button variant="default" class="h-9 px-3.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold bg-primary text-primary-foreground whitespace-nowrap shrink-0" onclick={() => previewDocument('invoice', getInvoiceEntityType(serviceType), bookingId)}>
+				<Printer class="h-3.5 w-3.5 shrink-0" />
+				<span>Print Invoice</span>
 			</Button>
 		</div>
 

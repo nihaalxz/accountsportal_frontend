@@ -34,6 +34,7 @@
 		if (p === 'accounts') return 'Accounts Portal';
 		if (p === 'sales') return 'Sales Portal';
 		if (p === 'hr') return 'HR Portal';
+		if (p === 'other') return 'Other Staff Directory';
 		return 'Operational Portal';
 	}
 
@@ -42,7 +43,7 @@
 		if (!props.user) return;
 
 		const trimmed = newEmail.trim();
-		if (!trimmed) {
+		if (props.portal !== 'other' && !trimmed) {
 			errorMsg = 'Please enter a valid email address.';
 			return;
 		}
@@ -57,7 +58,11 @@
 
 		try {
 			await updateStaffEmail(props.portal, props.user.id, trimmed);
-			toast.success(`Email address updated to "${trimmed}" for ${props.user.name}.`);
+			toast.success(
+				trimmed
+					? `Email address updated to "${trimmed}" for ${props.user.name}.`
+					: `Email cleared for ${props.user.name}.`
+			);
 			handleClose();
 			props.onSaved();
 		} catch (err: any) {
@@ -108,7 +113,7 @@
 						<span>{props.user.name}</span>
 					</div>
 					<div class="text-[11px] text-muted-foreground">
-						Current Email: <span class="font-mono text-foreground font-semibold">{props.user.email}</span>
+						Current Email: <span class="font-mono text-foreground font-semibold">{props.user.email || 'None'}</span>
 					</div>
 				</div>
 
@@ -124,14 +129,14 @@
 				<div class="space-y-1.5">
 					<label for="newEmail" class="text-xs font-semibold text-foreground flex items-center gap-1.5">
 						<Mail class="h-3.5 w-3.5 text-muted-foreground" />
-						New Email Address <span class="text-destructive">*</span>
+						New Email Address {#if props.portal !== 'other'}<span class="text-destructive">*</span>{:else}<span class="text-[10px] font-normal text-muted-foreground">(Leave blank to clear)</span>{/if}
 					</label>
 					<input
 						id="newEmail"
 						type="email"
 						placeholder="e.g. newemail@texas.com"
 						bind:value={newEmail}
-						required
+						required={props.portal !== 'other'}
 						class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 font-mono"
 					/>
 				</div>

@@ -11,6 +11,7 @@
 		if (props.portal === 'accounts') return 'Accounts';
 		if (props.portal === 'sales') return 'Sales';
 		if (props.portal === 'hr') return 'HR';
+		if (props.portal === 'other') return 'Other';
 		return 'Operational';
 	});
 </script>

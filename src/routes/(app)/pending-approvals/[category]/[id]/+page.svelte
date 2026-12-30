@@ -31,6 +31,11 @@
 		approveSalesReturn,
 		rejectSalesReturn
 	} from '$features/suppliers/api';
+	import {
+		getHeadDiscountById,
+		approveHeadDiscount,
+		rejectHeadDiscount
+	} from '$features/head-discounts/api';
 	import { fetchAccountsStaff } from '$features/staffs/api/staffs-api';
 	import {
 		ArrowLeft,
@@ -49,7 +54,8 @@
 		XCircle,
 		ExternalLink,
 		Scale,
-		FileText
+		FileText,
+		BadgePercent
 	} from 'lucide-svelte';
 
 	type ApprovalCategory =
@@ -59,7 +65,8 @@
 		| 'journal'
 		| 'supplier-settlement'
 		| 'purchase-return'
-		| 'sales-return';
+		| 'sales-return'
+		| 'head-discount';
 
 	const VALID_CATEGORIES = new Set<ApprovalCategory>([
 		'approval',
@@ -68,7 +75,8 @@
 		'journal',
 		'supplier-settlement',
 		'purchase-return',
-		'sales-return'
+		'sales-return',
+		'head-discount'
 	]);
 
 	const rawCategory = $derived(($page.params.category || '').toLowerCase() as ApprovalCategory);
@@ -275,6 +283,13 @@
 					badgeClass: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
 					icon: ArrowUpRight
 				};
+			case 'head-discount':
+				return {
+					label: 'Head Discount',
+					docNo: record?.documentNumber || `DISC-${itemId}`,
+					badgeClass: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
+					icon: BadgePercent
+				};
 			default:
 				return {
 					label: 'Approval Record',
@@ -302,8 +317,8 @@
 				getAccounts().catch(() => []),
 				getBanks().catch(() => []),
 				getSuppliers().catch(() => []),
-				rawCategory === 'sales-return' ? apiFetch<any>('api/agent').catch(() => null) : Promise.resolve(null),
-				rawCategory === 'sales-return' ? apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null) : Promise.resolve(null)
+				(rawCategory === 'sales-return' || rawCategory === 'head-discount') ? apiFetch<any>('api/agent').catch(() => null) : Promise.resolve(null),
+				(rawCategory === 'sales-return' || rawCategory === 'head-discount') ? apiFetch<any>('api/sales-entries/heads?pageSize=5000').catch(() => null) : Promise.resolve(null)
 			]);
 
 			staffUsers = staffRes || [];
@@ -328,6 +343,15 @@
 				record = await getPurchaseReturnById(itemId);
 			} else if (rawCategory === 'sales-return') {
 				record = await getSalesReturnById(itemId);
+				if (record && !record.recipientName && (record.recipientType || '').toLowerCase() === 'head' && record.recipientId) {
+					const existsInList = headsList.some((h) => Number(h.id) === Number(record.recipientId));
+					if (!existsInList) {
+						const hd = await apiFetch<any>(`api/sales-entries/heads/${record.recipientId}`).catch(() => null);
+						if (hd) headsList = [...headsList, hd];
+					}
+				}
+			} else if (rawCategory === 'head-discount') {
+				record = await getHeadDiscountById(itemId);
 				if (record && !record.recipientName && (record.recipientType || '').toLowerCase() === 'head' && record.recipientId) {
 					const existsInList = headsList.some((h) => Number(h.id) === Number(record.recipientId));
 					if (!existsInList) {
@@ -367,6 +391,8 @@
 				await approvePurchaseReturn(itemId, record.rowVersion);
 			} else if (rawCategory === 'sales-return') {
 				await approveSalesReturn(itemId, record.rowVersion);
+			} else if (rawCategory === 'head-discount') {
+				await approveHeadDiscount(itemId, record.rowVersion);
 			}
 			addToast(`${headerMeta.docNo} approved successfully.`, 'success');
 			await loadDetail();
@@ -399,6 +425,8 @@
 				await rejectPurchaseReturn(itemId, reason);
 			} else if (rawCategory === 'sales-return') {
 				await rejectSalesReturn(itemId, reason);
+			} else if (rawCategory === 'head-discount') {
+				await rejectHeadDiscount(itemId, reason);
 			}
 			addToast(`${headerMeta.docNo} rejected.`, 'success');
 			rejectionModalOpen = false;
@@ -856,6 +884,30 @@
 				<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 space-y-1.5">
 					<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">Return Reason</span>
 					<p class="text-sm font-medium text-foreground whitespace-pre-wrap leading-relaxed">{record.reason || '—'}</p>
+				</div>
+			{:else if rawCategory === 'head-discount'}
+				<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
+						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Recipient Account</span>
+						<span class="text-sm font-bold text-foreground break-words">{getRecipientLabel(record.recipientType, record.recipientId, record.recipientName)}</span>
+					</div>
+					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
+						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Credit Destination</span>
+						<span class="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+							{(record.recipientType || '').toLowerCase() === 'agent' ? 'Agent Wallet (No Bank/Cash)' : "Customer Head Wallet (No Bank/Cash)"}
+						</span>
+					</div>
+					<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 flex flex-col justify-between gap-1.5">
+						<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Reference</span>
+						<span class="text-sm font-mono font-semibold text-foreground">{record.reference || '—'}</span>
+					</div>
+				</div>
+				<div class="bg-muted/20 border border-border/50 rounded-2xl p-4 space-y-1.5">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">Discount Narrative</span>
+					<p class="text-sm font-medium text-foreground whitespace-pre-wrap leading-relaxed">{record.description || '—'}</p>
+					{#if record.notes}
+						<p class="text-xs text-muted-foreground pt-2 border-t border-border/40">Notes: {record.notes}</p>
+					{/if}
 				</div>
 			{/if}
 		</div>

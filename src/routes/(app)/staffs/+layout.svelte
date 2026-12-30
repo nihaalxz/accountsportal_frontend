@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
-	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, UserPlus, ShieldAlert, UserX } from 'lucide-svelte';
+	import { Users, Wallet, Briefcase, ShieldCheck, UserCog, IdCard, UserPlus, ShieldAlert, UserX } from 'lucide-svelte';
 	import { hasRole } from '$lib/stores/auth';
 	import { staffsStore } from '$features/staffs/stores/staffs-store.svelte';
 	import CreateStaffModal from '$features/staffs/components/CreateStaffModal.svelte';
@@ -15,21 +15,24 @@
 	});
 
 	let showCreateModal = $state(false);
-	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational' | 'hr'>(
+	const activeDefaultPortal = $derived<'accounts' | 'sales' | 'operational' | 'hr' | 'other'>(
 		$page.url.pathname.includes('/staffs/operational')
 			? 'operational'
 			: $page.url.pathname.includes('/staffs/sales')
 				? 'sales'
 				: $page.url.pathname.includes('/staffs/hr')
 					? 'hr'
-					: 'accounts'
+					: $page.url.pathname.includes('/staffs/other')
+						? 'other'
+						: 'accounts'
 	);
 
 	const deactivatedCount = $derived(
 		staffsStore.accounts.data.filter((u) => !u.isActive).length +
 		staffsStore.sales.data.filter((u) => !u.isActive).length +
 		staffsStore.operational.data.filter((u) => !u.isActive).length +
-		staffsStore.hr.data.filter((u) => !u.isActive).length
+		staffsStore.hr.data.filter((u) => !u.isActive).length +
+		staffsStore.other.data.filter((u) => !u.isActive).length
 	);
 
 	const tabs = [
@@ -37,6 +40,7 @@
 		{ label: 'Sales Staff', route: '/staffs/sales', icon: Briefcase },
 		{ label: 'Operational Staff', route: '/staffs/operational', icon: ShieldCheck },
 		{ label: 'HR Staff', route: '/staffs/hr', icon: UserCog },
+		{ label: 'Other Staff', route: '/staffs/other', icon: IdCard },
 		{ label: 'Deactivated Users', route: '/staffs/deactivated', icon: UserX }
 	];
 

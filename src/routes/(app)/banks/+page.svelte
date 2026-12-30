@@ -4,7 +4,7 @@
 	import { page } from '$app/stores';
 	import { hasRole, currentUser } from '$lib/stores/auth';
 	import { apiFetch } from '$lib/api/api-client';
-	import { getBanks, toggleBankStatus, createBank, updateBank } from '$features/bank-accounts/api';
+	import { getBanks, toggleBankStatus, toggleBankOperationsVisibility, createBank, updateBank } from '$features/bank-accounts/api';
 	import type { BankResponse } from '$features/bank-accounts/types';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import FinancialTableSkeleton from '$lib/components/financial/FinancialTableSkeleton.svelte';
@@ -107,6 +107,21 @@
 			loadBanks();
 		} catch (err: any) {
 			addToast(err.message || 'Failed to toggle bank status.', 'error');
+		}
+	}
+
+	async function handleToggleOpsVisibility(bank: BankResponse, e: Event) {
+		e.stopPropagation();
+		if (!hasRole('master_accountant')) {
+			addToast('Only a Master Accountant can change Operations Portal visibility.', 'error');
+			return;
+		}
+		try {
+			const res = await toggleBankOperationsVisibility(bank.id);
+			addToast(res.message || 'Operations Portal visibility updated.', 'success');
+			loadBanks();
+		} catch (err: any) {
+			addToast(err.message || 'Failed to update Operations Portal visibility.', 'error');
 		}
 	}
 
@@ -579,8 +594,9 @@
 									<th class="p-4">Account Number</th>
 									<th class="p-4 text-right">Current Balance</th>
 									<th class="p-4 w-24">Status</th>
+									<th class="p-4 w-32 text-center">Ops Portal</th>
 									{#if hasRole('master_accountant')}
-										<th class="p-4 w-20 text-center">Actions</th>
+										<th class="p-4 w-24 text-center">Actions</th>
 									{/if}
 								</tr>
 							</thead>
@@ -607,6 +623,34 @@
 											>
 												{b.isActive ? 'Active' : 'Inactive'}
 											</span>
+										</td>
+										<td class="p-4 text-center" onclick={(e) => e.stopPropagation()}>
+											{#if hasRole('master_accountant')}
+												<button
+													onclick={(e) => handleToggleOpsVisibility(b, e)}
+													class={[
+														'inline-flex items-center gap-1.5 font-semibold rounded-full border text-[10px] px-2.5 py-0.5 cursor-pointer transition-colors',
+														b.showInOperationsPortal
+															? 'text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:text-sky-300 dark:bg-sky-950/40 dark:border-sky-800'
+															: 'text-muted-foreground bg-muted/60 border-border hover:bg-muted'
+													].join(' ')}
+													title={b.showInOperationsPortal ? 'Visible in Operations Portal — click to hide' : 'Hidden from Operations Portal — click to show'}
+												>
+													<span class={['h-1.5 w-1.5 rounded-full', b.showInOperationsPortal ? 'bg-sky-500' : 'bg-muted-foreground/50'].join(' ')}></span>
+													{b.showInOperationsPortal ? 'Shown' : 'Hidden'}
+												</button>
+											{:else}
+												<span
+													class={[
+														'inline-flex items-center gap-1 font-semibold rounded-full border text-[10px] px-2 py-0.5',
+														b.showInOperationsPortal
+															? 'text-sky-700 bg-sky-50 border-sky-200 dark:text-sky-300 dark:bg-sky-950/40 dark:border-sky-800'
+															: 'text-muted-foreground bg-muted/60 border-border'
+													].join(' ')}
+												>
+													{b.showInOperationsPortal ? 'Shown' : 'Hidden'}
+												</span>
+											{/if}
 										</td>
 										{#if hasRole('master_accountant')}
 											<td
@@ -676,6 +720,24 @@
 									>
 										{b.isActive ? 'Active' : 'Inactive'}
 									</span>
+									{#if hasRole('master_accountant')}
+										<button
+											onclick={(e) => {
+												e.preventDefault();
+												e.stopPropagation();
+												handleToggleOpsVisibility(b, e);
+											}}
+											class={[
+												'text-[9px] font-semibold px-2 py-0.5 rounded-full border cursor-pointer',
+												b.showInOperationsPortal
+													? 'text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100'
+													: 'text-muted-foreground bg-muted border-border hover:bg-muted/80'
+											].join(' ')}
+											title="Toggle Operations Portal visibility"
+										>
+											{b.showInOperationsPortal ? 'Ops: Shown' : 'Ops: Hidden'}
+										</button>
+									{/if}
 									{#if hasRole('master_accountant')}
 										<button
 											onclick={(e) => {

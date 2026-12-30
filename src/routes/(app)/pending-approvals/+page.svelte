@@ -24,6 +24,12 @@
 		rejectSupplierPayment,
 		getSupplierPayments
 	} from '$features/suppliers/api';
+	import {
+		getHeadDiscounts,
+		approveHeadDiscount,
+		rejectHeadDiscount,
+		type HeadDiscountResponse
+	} from '$features/head-discounts/api';
 	import { fetchAccountsStaff } from '$features/staffs/api/staffs-api';
 	import { getSalaryPayments, updateSalaryPaymentStatus } from '$features/payroll/services/payroll-api';
 	import type { SalaryPayment } from '$features/payroll/types';
@@ -68,7 +74,8 @@
 		ChevronRight,
 		CornerDownRight,
 		Coins,
-		ExternalLink
+		ExternalLink,
+		BadgePercent
 	} from 'lucide-svelte';
 	import {
 		fetchDealCancellations,
@@ -205,6 +212,7 @@
 	let pendingJournals = $state<PendingJournalItem[]>([]);
 	let pendingPurchaseReturns = $state<any[]>([]);
 	let pendingSalesReturns = $state<any[]>([]);
+	let pendingHeadDiscounts = $state<HeadDiscountResponse[]>([]);
 	let pendingSupplierSettlements = $state<PendingSupplierSettlementItem[]>([]);
 	let pendingSalaryPayouts = $state<SalaryPayment[]>([]);
 	let assignSalaryTarget = $state<SalaryPayment | null>(null);
@@ -295,7 +303,7 @@
 	// Rejection Modal State
 	let rejectionModalOpen = $state(false);
 	let isRejectingModal = $state(false);
-	let rejectionTarget = $state<{ type: 'single-approval' | 'single-expense' | 'single-transaction' | 'single-journal' | 'single-purchase-return' | 'single-sales-return' | 'single-supplier-settlement' | 'single-salary-payout' | 'bulk'; item?: any } | null>(null);
+	let rejectionTarget = $state<{ type: 'single-approval' | 'single-expense' | 'single-transaction' | 'single-journal' | 'single-purchase-return' | 'single-sales-return' | 'single-head-discount' | 'single-supplier-settlement' | 'single-salary-payout' | 'bulk'; item?: any } | null>(null);
 	let rejectionReason = $state('Rejected by Master Accountant');
 
 	const quickRejectionReasons = [
@@ -553,6 +561,7 @@
 				journalsRes,
 				purchaseReturnsRes,
 				salesReturnsRes,
+				headDiscountsRes,
 				supplierPaymentsRes,
 				salaryPaymentsRes,
 				dealCancellationsRes,
@@ -605,6 +614,16 @@
 						params: { status: srStatus, ...commonParams }
 					}),
 					[] as any[]
+				),
+				track(
+					'Head Discounts',
+					getHeadDiscounts({
+						status: srStatus,
+						...(queryStart ? { startDate: queryStart } : {}),
+						...(queryEnd ? { endDate: queryEnd } : {}),
+						...(historyLimit ? { pageSize: historyLimit } : {})
+					}),
+					[] as HeadDiscountResponse[]
 				),
 				track(
 					'Supplier Settlements',
@@ -694,6 +713,14 @@
 
 			pendingSalesReturns = (salesReturnsRes || []).filter((r) => {
 				const st = (r.status || '').toLowerCase();
+				if (srStatus === 'pending') return st.includes('pending');
+				if (srStatus === 'approved') return st.includes('approved') || st.includes('posted');
+				if (srStatus === 'rejected') return st.includes('rejected');
+				return true;
+			});
+
+			pendingHeadDiscounts = (headDiscountsRes || []).filter((d) => {
+				const st = (d.status || '').toLowerCase();
 				if (srStatus === 'pending') return st.includes('pending');
 				if (srStatus === 'approved') return st.includes('approved') || st.includes('posted');
 				if (srStatus === 'rejected') return st.includes('rejected');
@@ -849,7 +876,8 @@
 		| 'journal'
 		| 'supplier_settlement'
 		| 'purchase_return'
-		| 'sales_return';
+		| 'sales_return'
+		| 'head_discount';
 
 	type UnifiedFeedEntry =
 		| { key: string; kind: 'deal_cancellation'; item: DealCancellationRequestItem; sortMs: number; id: number }
@@ -861,7 +889,8 @@
 		| { key: string; kind: 'journal'; item: PendingJournalItem; sortMs: number; id: number }
 		| { key: string; kind: 'supplier_settlement'; item: PendingSupplierSettlementItem; sortMs: number; id: number }
 		| { key: string; kind: 'purchase_return'; item: any; sortMs: number; id: number }
-		| { key: string; kind: 'sales_return'; item: any; sortMs: number; id: number };
+		| { key: string; kind: 'sales_return'; item: any; sortMs: number; id: number }
+		| { key: string; kind: 'head_discount'; item: HeadDiscountResponse; sortMs: number; id: number };
 
 	function getItemSortTimestamp(kind: UnifiedFeedKind, item: any, scope: StatusScope): string | null | undefined {
 		const isApproved = scope === 'approved_today' || scope === 'approved_all';
@@ -889,6 +918,7 @@
 			case 'supplier_settlement':
 			case 'purchase_return':
 			case 'sales_return':
+			case 'head_discount':
 				return isRejected
 					? (item.rejectedAt || item.requestedAt || item.createdAt)
 					: isApproved
@@ -1091,6 +1121,33 @@
 			return true;
 		});
 		return sortQueueItems(list, (sr) => getItemSortTimestamp('sales_return', sr, scope), order);
+	});
+
+	const filteredHeadDiscounts = $derived.by(() => {
+		const order = sortOrder;
+		const scope = statusFilter;
+		const useRejectedDate = scope === 'rejected_today' || scope === 'rejected_all';
+		const needle = debouncedSearchQuery.trim().toLowerCase();
+		const todayStr = getTodayDateString();
+		const list = pendingHeadDiscounts.filter((hd) => {
+			const dt = useRejectedDate ? (hd.rejectedAt || hd.requestedAt || hd.createdAt) : (hd.approvedAt || hd.requestedAt || hd.createdAt);
+			if (!isWithinDateRange(dt, todayStr)) return false;
+			if (needle) {
+				const rec = getRecipientLabel(hd.recipientType, hd.recipientId, { recipientName: hd.recipientName });
+				const user = getUserLabel(hd.requestedByUserId, hd.requestedByName);
+				const match =
+					matchesNormalizedSearch(String(hd.id), needle) ||
+					matchesNormalizedSearch(hd.documentNumber, needle) ||
+					matchesNormalizedSearch(rec, needle) ||
+					matchesNormalizedSearch(hd.description, needle) ||
+					matchesNormalizedSearch(hd.reference, needle) ||
+					matchesNormalizedSearch(user, needle) ||
+					matchesNormalizedSearch(String(hd.amount), needle);
+				if (!match) return false;
+			}
+			return true;
+		});
+		return sortQueueItems(list, (hd) => getItemSortTimestamp('head_discount', hd, scope), order);
 	});
 
 	const filteredSupplierSettlements = $derived.by(() => {
@@ -1312,6 +1369,13 @@
 				item,
 				sortMs: getTimestampMs(getItemSortTimestamp('sales_return', item, scope)),
 				id: Number(item.id) || 0
+			})),
+			...filteredHeadDiscounts.map((item) => ({
+				key: `head_discount-${item.id}`,
+				kind: 'head_discount' as const,
+				item,
+				sortMs: getTimestampMs(getItemSortTimestamp('head_discount', item, scope)),
+				id: Number(item.id) || 0
 			}))
 		];
 
@@ -1366,6 +1430,12 @@
 		if (activeTab === 'all' || activeTab === 'sales_returns') {
 			for (const sr of filteredSalesReturns) {
 				keys.push(`sales_return-${sr.id}`);
+			}
+		}
+
+		if (activeTab === 'all' || activeTab === 'head_discounts') {
+			for (const hd of filteredHeadDiscounts) {
+				keys.push(`head_discount-${hd.id}`);
 			}
 		}
 
@@ -1434,6 +1504,7 @@
 		const journalsCount = filteredJournals.length;
 		const purchaseReturnsCount = filteredPurchaseReturns.length;
 		const salesReturnsCount = filteredSalesReturns.length;
+		const headDiscountsCount = filteredHeadDiscounts.length;
 		const supplierSettlementsCount = filteredSupplierSettlements.length;
 		const salaryPayoutsCount = filteredSalaryPayouts.length;
 		const dealCancellationsCount = filteredDealCancellations.length;
@@ -1445,6 +1516,7 @@
 			journalsCount +
 			purchaseReturnsCount +
 			salesReturnsCount +
+			headDiscountsCount +
 			supplierSettlementsCount +
 			salaryPayoutsCount +
 			dealCancellationsCount +
@@ -1457,6 +1529,7 @@
 			filteredJournals.reduce((sum, j) => sum + (j.amount || 0), 0) +
 			filteredPurchaseReturns.reduce((sum, pr) => sum + (pr.amount || 0), 0) +
 			filteredSalesReturns.reduce((sum, sr) => sum + (sr.amount || 0), 0) +
+			filteredHeadDiscounts.reduce((sum, hd) => sum + (hd.amount || 0), 0) +
 			filteredSupplierSettlements.reduce((sum, sp) => sum + (sp.amount || 0), 0) +
 			filteredSalaryPayouts.reduce((sum, sal) => sum + (sal.netSalary || 0), 0) +
 			filteredDealCancellations.reduce((sum, dc) => sum + (dc.recreditAmount || 0), 0) +
@@ -1474,6 +1547,7 @@
 			accounts: accountsCount,
 			purchaseReturns: purchaseReturnsCount,
 			salesReturns: salesReturnsCount,
+			headDiscounts: headDiscountsCount,
 			supplierSettlements: supplierSettlementsCount,
 			salaryPayouts: salaryPayoutsCount,
 			dealCancellations: dealCancellationsCount,
@@ -1498,6 +1572,7 @@
 		if (activeTab === 'supplier_settlements') return filteredSupplierSettlements.length > displayLimit;
 		if (activeTab === 'purchase_returns') return filteredPurchaseReturns.length > displayLimit;
 		if (activeTab === 'sales_returns') return filteredSalesReturns.length > displayLimit;
+		if (activeTab === 'head_discounts') return filteredHeadDiscounts.length > displayLimit;
 		return false;
 	});
 
@@ -1511,6 +1586,7 @@
 		{ id: 'supplier_settlements', label: 'Supplier Deposits & Settlements', icon: Coins, iconColor: 'text-amber-500', count: counts.supplierSettlements, wide: true },
 		{ id: 'purchase_returns', label: 'Purchase Returns', icon: ArrowDownLeft, iconColor: 'text-orange-500', count: counts.purchaseReturns, wide: false },
 		{ id: 'sales_returns', label: 'Sales Returns', icon: ArrowUpRight, iconColor: 'text-emerald-500', count: counts.salesReturns, wide: false },
+		{ id: 'head_discounts', label: 'Head Discounts', icon: BadgePercent, iconColor: 'text-emerald-500', count: counts.headDiscounts, wide: false },
 		{ id: 'transactions', label: 'Treasury Txns', icon: Receipt, iconColor: 'text-purple-500', count: counts.transactions, wide: false },
 		{ id: 'headers', label: 'Payment Headers', icon: Layers, iconColor: '', count: counts.headers, wide: false },
 		{ id: 'agents', label: 'Agents', icon: UserCheck, iconColor: '', count: counts.agents, wide: false },
@@ -1717,6 +1793,24 @@
 			}
 		}
 
+		if (activeTab === 'all' || activeTab === 'head_discounts') {
+			for (const hd of filteredHeadDiscounts) {
+				rows.push([
+					'HEAD DISCOUNT',
+					hd.documentNumber,
+					getRecipientLabel(hd.recipientType, hd.recipientId, { recipientName: hd.recipientName }),
+					hd.amount.toFixed(3),
+					(hd.recipientType || '').toLowerCase() === 'agent' ? 'Agent Wallet' : "Customer Head Wallet",
+					hd.description || hd.reference || 'Head discount credit',
+					getUserLabel(hd.requestedByUserId, hd.requestedByName),
+					formatDateTime(hd.requestedAt || hd.createdAt),
+					(hd.status || 'PENDING').toUpperCase(),
+					hd.approvedByName || '—',
+					hd.approvedAt ? formatDateTime(hd.approvedAt) : '—'
+				]);
+			}
+		}
+
 		if (activeTab === 'all' || activeTab === 'supplier_settlements') {
 			for (const sp of filteredSupplierSettlements) {
 				const st = (sp.serviceType || '').toLowerCase();
@@ -1813,6 +1907,9 @@
 		const srIds = removedIds('sales_return-');
 		if (srIds.size > 0) pendingSalesReturns = pendingSalesReturns.filter((x) => !srIds.has(x.id));
 
+		const hdIds = removedIds('head_discount-');
+		if (hdIds.size > 0) pendingHeadDiscounts = pendingHeadDiscounts.filter((x) => !hdIds.has(x.id));
+
 		const spIds = removedIds('supplier_settlement-');
 		if (spIds.size > 0) pendingSupplierSettlements = pendingSupplierSettlements.filter((x) => !spIds.has(x.id));
 
@@ -1880,6 +1977,12 @@
 
 	function openRejectModalForSalesReturnItem(item: any) {
 		rejectionTarget = { type: 'single-sales-return', item };
+		rejectionReason = 'Rejected by Master Accountant';
+		rejectionModalOpen = true;
+	}
+
+	function openRejectModalForHeadDiscountItem(item: HeadDiscountResponse) {
+		rejectionTarget = { type: 'single-head-discount', item };
 		rejectionReason = 'Rejected by Master Accountant';
 		rejectionModalOpen = true;
 	}
@@ -1966,6 +2069,16 @@
 				} catch (err: any) {
 					addToast(err.message || 'Rejection failed.', 'error');
 				}
+			} else if (rejectionTarget.type === 'single-head-discount' && rejectionTarget.item) {
+				const item = rejectionTarget.item as HeadDiscountResponse;
+				processingId = `head_discount-${item.id}`;
+				try {
+					await rejectHeadDiscount(item.id, rejectionReason || 'Rejected by Master Accountant');
+					addToast(`Head discount ${item.documentNumber} rejected.`, 'success');
+					await afterSingleMutation(`head_discount-${item.id}`);
+				} catch (err: any) {
+					addToast(err.message || 'Rejection failed.', 'error');
+				}
 			} else if (rejectionTarget.type === 'single-supplier-settlement' && rejectionTarget.item) {
 				const item = rejectionTarget.item as PendingSupplierSettlementItem;
 				processingId = `supplier_settlement-${item.id}`;
@@ -2028,6 +2141,11 @@
 						} else if (key.startsWith('sales_return-')) {
 							const id = parseInt(key.replace('sales_return-', ''), 10);
 							await rejectSalesReturn(id, rejectionReason || 'Bulk rejected by Accountant');
+							successCount++;
+							succeededKeys.push(key);
+						} else if (key.startsWith('head_discount-')) {
+							const id = parseInt(key.replace('head_discount-', ''), 10);
+							await rejectHeadDiscount(id, rejectionReason || 'Bulk rejected by Master Accountant');
 							successCount++;
 							succeededKeys.push(key);
 						} else if (key.startsWith('supplier_settlement-')) {
@@ -2172,6 +2290,21 @@
 		}
 	}
 
+	async function handleApproveHeadDiscount(item: HeadDiscountResponse) {
+		processingId = `head_discount-${item.id}`;
+		processingAction = 'approve';
+		try {
+			await approveHeadDiscount(item.id, item.rowVersion);
+			addToast(`Approved head discount ${item.documentNumber} successfully.`, 'success');
+			await afterSingleMutation(`head_discount-${item.id}`);
+		} catch (err: any) {
+			addToast(err.message || 'Approval failed.', 'error');
+		} finally {
+			processingId = null;
+			processingAction = null;
+		}
+	}
+
 	async function handleApproveSupplierSettlement(item: PendingSupplierSettlementItem) {
 		processingId = `supplier_settlement-${item.id}`;
 		processingAction = 'approve';
@@ -2246,6 +2379,12 @@
 					} else if (key.startsWith('sales_return-')) {
 						const id = parseInt(key.replace('sales_return-', ''), 10);
 						await approveSalesReturn(id);
+						successCount++;
+						succeededKeys.push(key);
+					} else if (key.startsWith('head_discount-')) {
+						const id = parseInt(key.replace('head_discount-', ''), 10);
+						const hd = pendingHeadDiscounts.find((d) => d.id === id);
+						await approveHeadDiscount(id, hd?.rowVersion);
 						successCount++;
 						succeededKeys.push(key);
 					} else if (key.startsWith('supplier_settlement-')) {
@@ -3891,6 +4030,116 @@
 			</div>
 			{/snippet}
 
+			{#snippet headDiscountCard(hd: HeadDiscountResponse)}
+					{@const itemKey = `head_discount-${hd.id}`}
+					{@const isSelected = selectedKeys.includes(itemKey)}
+
+					<div class={[
+						'bg-card border rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden',
+						isSelected ? 'border-primary ring-2 ring-primary/20 bg-primary/5' : 'border-border hover:border-border/90'
+					].join(' ')}>
+						<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
+							<div class="flex items-center gap-2.5 flex-wrap">
+								{#if hasRole('master_accountant') && (hd.status || '').toLowerCase().includes('pending')}
+									<input
+										type="checkbox"
+										checked={isSelected}
+										onchange={() => toggleSelect(itemKey)}
+										class="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer"
+									/>
+								{/if}
+
+								<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+									<BadgePercent class="h-3 w-3" />
+									Head Discount
+								</span>
+
+								<span class="text-xs font-mono font-bold text-foreground">{hd.documentNumber}</span>
+
+								{#if (hd.status || '').toLowerCase().includes('pending')}
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+										<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+										Pending Review
+									</span>
+								{:else}
+									<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(hd.status)}`}>
+										{hd.status}
+									</span>
+								{/if}
+							</div>
+
+							<div class="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+								<span>Submitted by</span>
+								<span class="font-bold text-foreground">{getUserLabel(hd.requestedByUserId, hd.requestedByName)}</span>
+								<span>·</span>
+								<span class="font-mono">{formatDateTime(hd.requestedAt || hd.createdAt)}</span>
+								<a
+									href={getDetailUrl('head-discount', hd.id)}
+									class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/60 hover:bg-primary/10 text-foreground hover:text-primary border border-border/60 transition-colors"
+								>
+									<span>View Details</span>
+									<ChevronRight class="h-3 w-3" />
+								</a>
+							</div>
+						</div>
+
+						<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-muted/20 px-3 py-2 rounded-xl border border-border/50 text-xs">
+							<div>
+								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Recipient Account</span>
+								<span class="font-bold text-foreground text-[13px]">{getRecipientLabel(hd.recipientType, hd.recipientId, { recipientName: hd.recipientName })}</span>
+							</div>
+							<div>
+								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Discount Amount</span>
+								<span class="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+									+<MoneyDisplay amount={hd.amount} />
+								</span>
+							</div>
+							<div>
+								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Credit Destination</span>
+								<span class="font-semibold text-foreground">{(hd.recipientType || '').toLowerCase() === 'agent' ? 'Agent Wallet (No Bank/Cash)' : "Customer Head Wallet (No Bank/Cash)"}</span>
+							</div>
+							<div>
+								<span class="text-muted-foreground block text-[10px] uppercase tracking-wider font-bold">Narrative / Reference</span>
+								<span class="text-foreground break-words whitespace-normal block font-medium" title={hd.description || hd.reference || 'Head discount'}>{hd.description || hd.reference || 'Head discount'}</span>
+							</div>
+						</div>
+
+						{#if hasRole('master_accountant') && (hd.status || '').toLowerCase().includes('pending')}
+							<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-border/40">
+								<Button
+									variant="outline"
+									size="sm"
+									class="h-8 px-3 rounded-lg text-rose-600 border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+									disabled={processingId !== null || isBulkProcessing}
+									onclick={() => openRejectModalForHeadDiscountItem(hd)}
+								>
+									{#if processingId === `head_discount-${hd.id}` && processingAction === 'reject'}
+										<RefreshCw class="h-3.5 w-3.5 mr-1.5 animate-spin" />
+										<span>Rejecting...</span>
+									{:else}
+										<X class="h-3.5 w-3.5 mr-1" />
+										<span>Reject Discount</span>
+									{/if}
+								</Button>
+								<Button
+									size="sm"
+									class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-xs"
+									disabled={processingId !== null || isBulkProcessing}
+									onclick={() => handleApproveHeadDiscount(hd)}
+								>
+									{#if processingId === `head_discount-${hd.id}` && processingAction === 'approve'}
+										<RefreshCw class="h-3.5 w-3.5 mr-1.5 animate-spin" />
+										<span>Approving...</span>
+									{:else}
+										<Check class="h-3.5 w-3.5 mr-1.5" />
+										<span>Approve & Credit Wallet</span>
+									{/if}
+								</Button>
+							</div>
+						{/if}
+					</div>
+			{/snippet}
+
 			{#if activeTab === 'all'}
 				{#each unifiedAllFeed.slice(0, displayLimit) as entry (entry.key)}
 					{#if entry.kind === 'deal_cancellation'}
@@ -3913,6 +4162,8 @@
 						{@render purchaseReturnCard(entry.item)}
 					{:else if entry.kind === 'sales_return'}
 						{@render salesReturnCard(entry.item)}
+					{:else if entry.kind === 'head_discount'}
+						{@render headDiscountCard(entry.item)}
 					{/if}
 				{/each}
 			{:else if activeTab === 'deal_cancellations' && filteredDealCancellations.length > 0}
@@ -3990,6 +4241,10 @@
 			{:else if activeTab === 'sales_returns'}
 				{#each filteredSalesReturns.slice(0, displayLimit) as sr (sr.id)}
 					{@render salesReturnCard(sr)}
+				{/each}
+			{:else if activeTab === 'head_discounts'}
+				{#each filteredHeadDiscounts.slice(0, displayLimit) as hd (hd.id)}
+					{@render headDiscountCard(hd)}
 				{/each}
 			{/if}
 

@@ -28,7 +28,10 @@
 		Sparkles,
 		ExternalLink,
 		Receipt,
-		Plus
+		Plus,
+		Coins,
+		Clock,
+		CheckCircle2
 	} from 'lucide-svelte';
 
 	// URL query params
@@ -65,7 +68,11 @@
 	let loading = $state(false);
 	let startDate = $state('');
 	let endDate = $state('');
+	let activeDatePreset = $state<'all' | 'month' | '30days' | 'year' | 'custom'>('all');
 	let searchFilter = $state('');
+	let selectedServiceType = $state('all');
+	let selectedProcessingStatus = $state('all');
+	let selectedDealStatus = $state<'all' | 'open' | 'closed'>('all');
 
 	// Helper for account composite key
 	function getAccountKey(acc: any) {
@@ -330,24 +337,210 @@
 		);
 	});
 
-	// Filtered ledger entries based on search input
-	let filteredLedgerEntries = $derived(() => {
-		if (!searchFilter.trim()) return ledgerEntries;
-		const term = searchFilter.trim().toLowerCase();
-		return ledgerEntries.filter(
-			(e) =>
-				(e.type && e.type.toLowerCase().includes(term)) ||
-				(e.description && e.description.toLowerCase().includes(term))
-		);
+	function normalizeProcessingStatus(status: string | null | undefined): string {
+		return (status || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+	}
+
+	function normalizeLedgerServiceCategory(type: string | null | undefined): string {
+		const t = (type || '').trim().toLowerCase();
+		if (t === 'visa' || t === 'visas' || t === 'visa_application' || t === 'visa_application_payable_adjustment') return 'visa';
+		if (t === 'flight' || t === 'flights' || t === 'flight_booking') return 'flight';
+		if (t === 'hotel' || t === 'hotels' || t === 'hotel_booking') return 'hotel';
+		if (t === 'vfs' || t === 'vfs_appointment') return 'vfs';
+		if (t === 'holiday' || t === 'holidays' || t === 'holiday_package') return 'holiday';
+		if (t === 'transport' || t === 'transportation') return 'transport';
+		if (t === 'other' || t === 'otherservice' || t === 'other_service' || t === 'other-services' || t === 'otherservices') return 'other';
+		if (t === 'receipt' || t === 'receipts' || t === 'deposit' || t === 'wallet_deposit' || t === 'credit_settlement' || t === 'accounts_receipt' || t === 'accounts-receipt' || t === 'client_receipt' || t === 'general_receipt' || t === 'payment') return 'receipt';
+		if (t === 'discount' || t === 'head_discount') return 'discount';
+		return 'other_ledger';
+	}
+
+	const SERVICE_TYPE_FILTER_OPTIONS = [
+		{ value: 'all', label: 'All Entry Types' },
+		{ value: 'visa', label: 'Visa' },
+		{ value: 'flight', label: 'Flight' },
+		{ value: 'hotel', label: 'Hotel' },
+		{ value: 'vfs', label: 'VFS' },
+		{ value: 'holiday', label: 'Holiday' },
+		{ value: 'transport', label: 'Transportation' },
+		{ value: 'other', label: 'Other Services' },
+		{ value: 'receipt', label: 'Receipts & Deposits' },
+		{ value: 'discount', label: 'Discounts' },
+		{ value: 'other_ledger', label: 'Returns / Journals / Adj.' }
+	];
+
+	const BASE_PROCESSING_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
+		{ value: 'printed', label: 'Printed' },
+		{ value: 'approved', label: 'Approved' },
+		{ value: 'operator work complete', label: 'Operator Work Complete' },
+		{ value: 'govt portal processing', label: 'Govt Portal Processing' },
+		{ value: 'under review', label: 'Under Review' },
+		{ value: 'pending', label: 'Pending' },
+		{ value: 'completed', label: 'Completed' },
+		{ value: 'confirmed', label: 'Confirmed' },
+		{ value: 'success', label: 'Success' },
+		{ value: 'document update requested', label: 'Document Update Requested' },
+		{ value: 'reject pending', label: 'Reject Pending' },
+		{ value: 'rejected', label: 'Rejected' },
+		{ value: 'deal cancelled', label: 'Deal Cancelled' },
+		{ value: 'cancelled', label: 'Cancelled' }
+	];
+
+	const processingStatusOptions = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const entry of ledgerEntries) {
+			if (selectedServiceType !== 'all' && normalizeLedgerServiceCategory(entry.type) !== selectedServiceType) {
+				continue;
+			}
+			const norm = normalizeProcessingStatus(entry.processingStatus);
+			if (!norm) continue;
+			counts.set(norm, (counts.get(norm) || 0) + 1);
+		}
+
+		const seen = new Set<string>();
+		const options: Array<{ value: string; label: string }> = [{ value: 'all', label: 'All Processing Statuses' }];
+
+		for (const base of BASE_PROCESSING_STATUS_OPTIONS) {
+			seen.add(base.value);
+			const cnt = counts.get(base.value);
+			options.push({
+				value: base.value,
+				label: cnt ? `${base.label} (${cnt})` : base.label
+			});
+		}
+
+		for (const [norm, cnt] of counts.entries()) {
+			if (seen.has(norm)) continue;
+			const label = norm.replace(/\b\w/g, (c) => c.toUpperCase());
+			options.push({ value: norm, label: `${label} (${cnt})` });
+		}
+
+		return options;
 	});
+
+	const PROCESSING_STATUS_TONES = {
+		emerald:
+			'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+		indigo:
+			'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+		sky: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+		amber:
+			'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+		rose: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+		purple:
+			'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
+		neutral: 'bg-muted text-muted-foreground border-border'
+	} as const;
+
+	type ProcessingStatusTone = keyof typeof PROCESSING_STATUS_TONES;
+
+	const PROCESSING_STATUS_GROUPS: Array<[ProcessingStatusTone, string[]]> = [
+		['indigo', ['printed']],
+		['emerald', ['paid', 'approved', 'completed', 'success', 'active', 'confirmed', 'issued', 'verified', 'delivered', 'closed', 'deal closed']],
+		['sky', ['processing', 'in progress', 'submitted', 'under review', 'documents resubmitted', 'operator work complete', 'govt portal processing']],
+		['amber', ['pending', 'partial', 'draft', 'awaiting', 'on hold', 'reject pending', 'document update requested', 'documents required']],
+		['rose', ['cancelled', 'canceled', 'deal cancelled', 'failed', 'rejected', 'declined', 'overdue']],
+		['purple', ['refunded', 'returned']]
+	];
+
+	function getProcessingStatusBadge(status: string | null | undefined): { label: string; className: string } | null {
+		const raw = (status || '').trim();
+		if (!raw) return null;
+		const normalized = normalizeProcessingStatus(raw);
+		const tone: ProcessingStatusTone =
+			PROCESSING_STATUS_GROUPS.find(([, statuses]) => statuses.includes(normalized))?.[0] ?? 'neutral';
+		const label = raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+		return { label, className: PROCESSING_STATUS_TONES[tone] };
+	}
+
+	const dealStatusCounts = $derived.by(() => {
+		let openCount = 0;
+		let closedCount = 0;
+		let openAmount = 0;
+		let closedAmount = 0;
+		for (const entry of ledgerEntries) {
+			if (selectedServiceType !== 'all' && normalizeLedgerServiceCategory(entry.type) !== selectedServiceType) {
+				continue;
+			}
+			if (selectedProcessingStatus !== 'all' && normalizeProcessingStatus(entry.processingStatus) !== selectedProcessingStatus) {
+				continue;
+			}
+			const isAdjustmentRow = (entry.type || '').trim().toLowerCase() === 'visa_application_payable_adjustment';
+			if (entry.isDealClosed === true) {
+				if (!isAdjustmentRow) closedCount += 1;
+				closedAmount += Number(entry.debit) || 0;
+			} else if (entry.isDealClosed === false) {
+				if (!isAdjustmentRow) openCount += 1;
+				openAmount += Number(entry.debit) || 0;
+			}
+		}
+		return { openCount, closedCount, openAmount, closedAmount };
+	});
+
+	const hasActiveRowFilters = $derived(
+		selectedServiceType !== 'all' ||
+			selectedProcessingStatus !== 'all' ||
+			selectedDealStatus !== 'all' ||
+			searchFilter.trim() !== ''
+	);
+
+	function clearRowFilters() {
+		selectedServiceType = 'all';
+		selectedProcessingStatus = 'all';
+		selectedDealStatus = 'all';
+		searchFilter = '';
+	}
+
+	// Filtered ledger entries based on service type, processing status, deal status, and search input
+	let filteredLedgerEntries = $derived(() => {
+		let list = ledgerEntries;
+		if (selectedServiceType !== 'all') {
+			list = list.filter((e) => normalizeLedgerServiceCategory(e.type) === selectedServiceType);
+		}
+		if (selectedProcessingStatus !== 'all') {
+			list = list.filter((e) => normalizeProcessingStatus(e.processingStatus) === selectedProcessingStatus);
+		}
+		if (selectedDealStatus === 'open') {
+			list = list.filter((e) => e.isDealClosed === false);
+		} else if (selectedDealStatus === 'closed') {
+			list = list.filter((e) => e.isDealClosed === true);
+		}
+		if (searchFilter.trim()) {
+			const term = searchFilter.trim().toLowerCase();
+			list = list.filter((e) => {
+				const dealLabel = e.isDealClosed === true ? 'closed deal' : e.isDealClosed === false ? 'open deal' : '';
+				return (
+					(e.type && e.type.toLowerCase().includes(term)) ||
+					(e.description && e.description.toLowerCase().includes(term)) ||
+					(e.processingStatus && e.processingStatus.toLowerCase().includes(term)) ||
+					(dealLabel && dealLabel.includes(term))
+				);
+			});
+		}
+		return list;
+	});
+
+	let filteredDebitsTotal = $derived(() =>
+		filteredLedgerEntries().reduce((sum, e) => sum + (Number(e.debit) || 0), 0)
+	);
+	let filteredCreditsTotal = $derived(() =>
+		filteredLedgerEntries().reduce((sum, e) => sum + (Number(e.credit) || 0), 0)
+	);
+	let filteredSupplierCostTotal = $derived(() =>
+		filteredLedgerEntries().reduce((sum, e) => sum + (Number(e.approvedSupplierCost) || 0), 0)
+	);
 
 	// Compute summary values
 	let totalDebits = $derived(() => ledgerEntries.reduce((sum, e) => sum + (Number(e.debit) || 0), 0));
 	let totalCredits = $derived(() => ledgerEntries.reduce((sum, e) => sum + (Number(e.credit) || 0), 0));
+	let totalSupplierCostPaid = $derived(() =>
+		ledgerEntries.reduce((sum, e) => sum + (Number(e.approvedSupplierCost) || 0), 0)
+	);
 	let netOutstanding = $derived(() => totalCredits() - totalDebits());
 
 	// Date preset handler
 	function applyDatePreset(preset: 'all' | 'month' | '30days' | 'year') {
+		activeDatePreset = preset;
 		if (preset === 'all') {
 			startDate = '';
 			endDate = '';
@@ -769,66 +962,104 @@
 			</div>
 		</div>
 
-		<!-- Date Range Filters & Presets Bar -->
-		<div class="flex flex-col md:flex-row gap-4 items-end pt-2 border-t border-border/60">
-			<!-- Date Inputs -->
-			<div class="flex flex-wrap items-center gap-3">
-				<div class="space-y-1">
-					<label for="start-date" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Statement From</label>
-					<input
-						id="start-date"
-						type="date"
-						bind:value={startDate}
-						onchange={() => selectedAccount && fetchLedgerForAccount(selectedAccount)}
-						class="text-xs p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer"
-					/>
-				</div>
-
-				<div class="space-y-1">
-					<label for="end-date" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Statement To</label>
-					<input
-						id="end-date"
-						type="date"
-						bind:value={endDate}
-						onchange={() => selectedAccount && fetchLedgerForAccount(selectedAccount)}
-						class="text-xs p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none cursor-pointer"
-					/>
-				</div>
+		<!-- Date Range Filters & Quick Presets -->
+		<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4 items-end pt-3 border-t border-border/60">
+			<div class="md:col-span-1 lg:col-span-3 space-y-1.5">
+				<label for="start-date" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Statement From</label>
+				<input
+					id="start-date"
+					type="date"
+					bind:value={startDate}
+					onchange={() => {
+						activeDatePreset = !startDate && !endDate ? 'all' : 'custom';
+						if (selectedAccount) fetchLedgerForAccount(selectedAccount);
+					}}
+					class="w-full h-9.5 text-xs px-3 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-xs"
+				/>
 			</div>
 
-			<!-- Quick Presets -->
-			<div class="space-y-1">
+			<div class="md:col-span-1 lg:col-span-3 space-y-1.5">
+				<label for="end-date" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Statement To</label>
+				<input
+					id="end-date"
+					type="date"
+					bind:value={endDate}
+					onchange={() => {
+						activeDatePreset = !startDate && !endDate ? 'all' : 'custom';
+						if (selectedAccount) fetchLedgerForAccount(selectedAccount);
+					}}
+					class="w-full h-9.5 text-xs px-3 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-xs"
+				/>
+			</div>
+
+			<div class="md:col-span-2 lg:col-span-6 space-y-1.5">
 				<span class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Quick Date Presets</span>
-				<div class="flex items-center gap-1.5 flex-wrap">
-					<button
-						type="button"
-						onclick={() => applyDatePreset('all')}
-						class="px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg bg-background hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-					>
-						All Time
-					</button>
-					<button
-						type="button"
-						onclick={() => applyDatePreset('month')}
-						class="px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg bg-background hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-					>
-						This Month
-					</button>
-					<button
-						type="button"
-						onclick={() => applyDatePreset('30days')}
-						class="px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg bg-background hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-					>
-						Last 30 Days
-					</button>
-					<button
-						type="button"
-						onclick={() => applyDatePreset('year')}
-						class="px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg bg-background hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-					>
-						This Year
-					</button>
+				<div class="grid grid-cols-2 sm:flex sm:items-center bg-muted/40 p-1 rounded-xl border border-border gap-1 sm:h-9.5">
+					{#each [
+						{ id: 'all', label: 'All Time' },
+						{ id: 'month', label: 'This Month' },
+						{ id: '30days', label: 'Last 30 Days' },
+						{ id: 'year', label: 'This Year' }
+					] as preset (preset.id)}
+						<button
+							type="button"
+							onclick={() => applyDatePreset(preset.id as 'all' | 'month' | '30days' | 'year')}
+							class={`flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap text-center ${
+								activeDatePreset === preset.id
+									? 'bg-background text-foreground shadow-xs'
+									: 'text-muted-foreground hover:text-foreground'
+							}`}
+						>
+							{preset.label}
+						</button>
+					{/each}
 				</div>
+			</div>
+		</div>
+
+		<!-- Service Type, Processing Status & Deal Status Filters -->
+		<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end pt-3 border-t border-border/60">
+			<div class="space-y-1.5">
+				<label for="service-type-filter" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Service / Entry Type</label>
+				<select
+					id="service-type-filter"
+					bind:value={selectedServiceType}
+					class="w-full h-9.5 text-xs px-3 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-xs"
+				>
+					{#each SERVICE_TYPE_FILTER_OPTIONS as opt}
+						<option value={opt.value}>{opt.label}</option>
+					{/each}
+				</select>
+			</div>
+
+			<div class="space-y-1.5">
+				<label for="processing-status-filter" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Processing Status</label>
+				<select
+					id="processing-status-filter"
+					bind:value={selectedProcessingStatus}
+					class="w-full h-9.5 text-xs px-3 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-xs"
+				>
+					{#each processingStatusOptions as opt}
+						<option value={opt.value}>{opt.label}</option>
+					{/each}
+				</select>
+			</div>
+
+			<div class="space-y-1.5">
+				<label for="deal-status-filter" class="block text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Deal Status</label>
+				<select
+					id="deal-status-filter"
+					bind:value={selectedDealStatus}
+					class="w-full h-9.5 text-xs px-3 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-xs"
+				>
+					<option value="all">All Deal Statuses</option>
+					<option value="open">
+						Open Deal{dealStatusCounts.openCount ? ` (${dealStatusCounts.openCount})` : ''}
+					</option>
+					<option value="closed">
+						Closed Deal{dealStatusCounts.closedCount ? ` (${dealStatusCounts.closedCount})` : ''}
+					</option>
+				</select>
 			</div>
 		</div>
 	</div>
@@ -871,7 +1102,7 @@
 				</div>
 			</div>
 
-			<!-- Summaries Cards Grid (4 Cards matching PDF and Wallet Convention) -->
+			<!-- Summaries Cards Grid (4 Core Statement KPIs) -->
 			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-sans">
 				<!-- Opening Balance Card -->
 				<div class="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center gap-3">
@@ -932,42 +1163,150 @@
 				</div>
 			</div>
 
+			<!-- Operational & Cost KPIs (Frontend Only) -->
+			<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 font-sans print:hidden">
+				<!-- Approved Supplier Cost Paid -->
+				<div class="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center gap-3 hover:border-amber-500/30 transition-all">
+					<div class="p-2.5 bg-amber-500/10 text-amber-600 rounded-xl">
+						<Coins class="h-5 w-5" />
+					</div>
+					<div>
+						<p class="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Supplier Cost Paid</p>
+						<h3 class="text-base font-bold font-mono text-amber-600">
+							{totalSupplierCostPaid().toFixed(3)} BHD
+						</h3>
+						<p class="text-[10px] text-muted-foreground">Approved supplier payouts</p>
+					</div>
+				</div>
+
+				<!-- Open Deals KPI Card (Clickable Filter) -->
+				<button
+					type="button"
+					onclick={() => (selectedDealStatus = selectedDealStatus === 'open' ? 'all' : 'open')}
+					class={[
+						'bg-card border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 text-left transition-all cursor-pointer',
+						selectedDealStatus === 'open'
+							? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-500/5'
+							: 'border-border hover:border-amber-500/30'
+					].join(' ')}
+				>
+					<div class="flex items-center gap-3">
+						<div class="p-2.5 bg-amber-500/10 text-amber-600 rounded-xl">
+							<Clock class="h-5 w-5" />
+						</div>
+						<div>
+							<p class="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Open Deals</p>
+							<div class="flex items-baseline gap-2">
+								<h3 class="text-base font-bold font-mono text-amber-600">
+									{dealStatusCounts.openCount}
+								</h3>
+								<span class="text-xs font-mono font-semibold text-muted-foreground">
+									({dealStatusCounts.openAmount.toFixed(3)} BHD)
+								</span>
+							</div>
+							<p class="text-[10px] text-muted-foreground">
+								{selectedDealStatus === 'open' ? 'Filtered · Click to show all' : 'Operations still open · Click to filter'}
+							</p>
+						</div>
+					</div>
+				</button>
+
+				<!-- Closed Deals KPI Card (Clickable Filter) -->
+				<button
+					type="button"
+					onclick={() => (selectedDealStatus = selectedDealStatus === 'closed' ? 'all' : 'closed')}
+					class={[
+						'bg-card border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 text-left transition-all cursor-pointer',
+						selectedDealStatus === 'closed'
+							? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-500/5'
+							: 'border-border hover:border-emerald-500/30'
+					].join(' ')}
+				>
+					<div class="flex items-center gap-3">
+						<div class="p-2.5 bg-emerald-500/10 text-emerald-600 rounded-xl">
+							<CheckCircle2 class="h-5 w-5" />
+						</div>
+						<div>
+							<p class="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Closed Deals</p>
+							<div class="flex items-baseline gap-2">
+								<h3 class="text-base font-bold font-mono text-emerald-600">
+									{dealStatusCounts.closedCount}
+								</h3>
+								<span class="text-xs font-mono font-semibold text-muted-foreground">
+									({dealStatusCounts.closedAmount.toFixed(3)} BHD)
+								</span>
+							</div>
+							<p class="text-[10px] text-muted-foreground">
+								{selectedDealStatus === 'closed' ? 'Filtered · Click to show all' : 'Operations completed · Click to filter'}
+							</p>
+						</div>
+					</div>
+				</button>
+			</div>
+
 			<!-- In-Table Live Search Bar -->
 			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
-				<div class="relative flex-1 max-w-md">
-					<Search class="absolute left-3.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-					<input
-						type="text"
-						placeholder="Search transactions by narration or type..."
-						bind:value={searchFilter}
-						class="w-full text-xs pl-9 pr-8 py-2 border border-border rounded-xl bg-background text-foreground focus:outline-none shadow-xs"
-					/>
-					{#if searchFilter}
-						<button 
+				<div class="flex items-center gap-2 flex-1 max-w-xl">
+					<div class="relative flex-1 max-w-md">
+						<Search class="absolute left-3.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+						<input
+							type="text"
+							placeholder="Search by narration, type, or status..."
+							bind:value={searchFilter}
+							class="w-full text-xs pl-9 pr-8 py-2 border border-border rounded-xl bg-background text-foreground focus:outline-none shadow-xs"
+						/>
+						{#if searchFilter}
+							<button 
+								type="button"
+								onclick={() => (searchFilter = '')} 
+								class="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+							>
+								<X class="h-3.5 w-3.5" />
+							</button>
+						{/if}
+					</div>
+					{#if hasActiveRowFilters}
+						<button
 							type="button"
-							onclick={() => (searchFilter = '')} 
-							class="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+							onclick={clearRowFilters}
+							class="px-2.5 py-2 text-[11px] font-semibold border border-border rounded-xl bg-background hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer whitespace-nowrap"
 						>
-							<X class="h-3.5 w-3.5" />
+							Clear Filters
 						</button>
 					{/if}
 				</div>
-				<span class="text-xs text-muted-foreground font-mono">
-					Showing {filteredLedgerEntries().length} of {ledgerEntries.length} statement entries
-				</span>
+				<div class="flex items-center gap-2 flex-wrap text-xs text-muted-foreground font-mono">
+					{#if hasActiveRowFilters}
+						<span class="px-2 py-0.5 rounded-lg bg-muted border border-border text-[11px]">
+							Filtered Debit: <strong class="text-red-600">{filteredDebitsTotal().toFixed(3)}</strong>
+							{#if filteredCreditsTotal() > 0}
+								• Credit: <strong class="text-emerald-600">+{filteredCreditsTotal().toFixed(3)}</strong>
+							{/if}
+							{#if filteredSupplierCostTotal() > 0}
+								• Supplier Cost: <strong class="text-amber-600">{filteredSupplierCostTotal().toFixed(3)}</strong>
+							{/if}
+						</span>
+					{/if}
+					<span>
+						Showing {filteredLedgerEntries().length} of {ledgerEntries.length} statement entries
+					</span>
+				</div>
 			</div>
 
 			<!-- Ledger Transactions Table -->
 			{#if filteredLedgerEntries().length > 0 || openingBalance !== 0}
 				<div class="bg-card border border-border rounded-2xl overflow-hidden shadow-xs print:border-none print:shadow-none">
 					<div class="overflow-x-auto">
-						<table class="w-full min-w-[850px] text-left border-collapse text-xs">
+						<table class="w-full min-w-[1050px] text-left border-collapse text-xs">
 							<thead>
 								<tr class="bg-muted/40 border-b border-border text-muted-foreground font-semibold print:bg-transparent uppercase text-[10px] tracking-wider">
 									<th class="p-4 w-32">Date</th>
 									<th class="p-4 w-28">Type</th>
 									<th class="p-4">Reference Narration</th>
 									<th class="p-4 w-32">Payment Method</th>
+									<th class="p-4 w-36 print:hidden">Process Status</th>
+									<th class="p-4 w-28 print:hidden">Deal Status</th>
+									<th class="p-4 text-right w-32 text-amber-600 print:hidden">Supplier Cost</th>
 									<th class="p-4 text-right w-28 text-red-600">Debit (-)</th>
 									<th class="p-4 text-right w-28 text-emerald-600">Credit (+)</th>
 									<th class="p-4 text-right w-32 text-foreground font-bold">Running Bal</th>
@@ -980,6 +1319,9 @@
 									<td class="p-4 text-muted-foreground font-sans">{startDate ? formatDateOnly(startDate) : '-'}</td>
 									<td class="p-4"><span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded-md bg-muted border border-border text-muted-foreground">OPENING</span></td>
 									<td class="p-4 font-sans text-foreground font-medium" colspan="2">OPENING BALANCE - Balance Brought Forward</td>
+									<td class="p-4 print:hidden"></td>
+									<td class="p-4 print:hidden"></td>
+									<td class="p-4 print:hidden"></td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class={`p-4 text-right font-mono font-bold ${openingBalance > 0 ? 'text-emerald-600' : openingBalance < 0 ? 'text-red-600' : 'text-foreground'}`}>
@@ -990,6 +1332,7 @@
 
 								{#each filteredLedgerEntries() as row}
 									{@const detailUrl = getBookingDetailUrl(row)}
+									{@const statusBadge = getProcessingStatusBadge(row.processingStatus)}
 									<tr class="hover:bg-muted/20 transition-colors">
 										<td class="p-4 text-muted-foreground font-sans"><DateDisplay value={row.createdAt} /></td>
 										<td class="p-4">
@@ -1019,6 +1362,41 @@
 												</span>
 											{:else}
 												<span class="text-muted-foreground/35 font-normal">—</span>
+											{/if}
+										</td>
+										<td class="p-4 font-sans print:hidden">
+											{#if statusBadge}
+												<span class={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${statusBadge.className}`}>
+													{statusBadge.label}
+												</span>
+											{:else}
+												<span class="text-muted-foreground/35 font-normal">—</span>
+											{/if}
+										</td>
+										<td class="p-4 font-sans print:hidden">
+											{#if row.isDealClosed === true}
+												<span class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 whitespace-nowrap dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+													Closed Deal
+												</span>
+											{:else if row.isDealClosed === false}
+												<span class="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 whitespace-nowrap dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+													Open Deal
+												</span>
+											{:else}
+												<span class="text-muted-foreground/35 font-normal">—</span>
+											{/if}
+										</td>
+										<td class="p-4 text-right font-bold print:hidden">
+											{#if row.approvedSupplierCost !== null && row.approvedSupplierCost !== undefined}
+												{#if Number(row.approvedSupplierCost) > 0}
+													<span class="text-amber-600 dark:text-amber-400">
+														<MoneyDisplay amount={Number(row.approvedSupplierCost)} />
+													</span>
+												{:else}
+													<span class="text-muted-foreground/60 font-normal">0.000</span>
+												{/if}
+											{:else}
+												<span class="text-muted-foreground/35 font-normal font-sans">—</span>
 											{/if}
 										</td>
 										<td class="p-4 text-right text-red-600 font-bold">
@@ -1062,6 +1440,9 @@
 									<td class="p-4 font-sans">TOTALS</td>
 									<td class="p-4 font-sans">{ledgerEntries.length} Entries</td>
 									<td class="p-4 font-sans" colspan="2">Total Movements & Closing Balance</td>
+									<td class="p-4 print:hidden"></td>
+									<td class="p-4 print:hidden"></td>
+									<td class="p-4 text-right text-amber-600 print:hidden">{totalSupplierCostPaid().toFixed(3)}</td>
 									<td class="p-4 text-right text-red-600">{totalDebits().toFixed(3)}</td>
 									<td class="p-4 text-right text-emerald-600">+{totalCredits().toFixed(3)}</td>
 									<td class={`p-4 text-right font-mono font-bold ${closingBalance() > 0 ? 'text-emerald-600' : closingBalance() < 0 ? 'text-red-600' : 'text-foreground'}`}>

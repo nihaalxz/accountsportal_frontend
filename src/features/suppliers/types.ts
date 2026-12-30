@@ -11,6 +11,7 @@ export interface SupplierResponse {
 	code: string;
 	wallet: number; // Signed balance: >0 surplus/prepaid, <0 credit/debt, =0 settled
 	isVerified: boolean;
+	isActive: boolean;
 	categories: string[];
 	createdAt: string;
 }

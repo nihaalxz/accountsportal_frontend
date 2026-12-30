@@ -11,6 +11,7 @@ export interface BankResponse {
 	balance: number; // Opening/book balance
 	currentBalance: number; // Running balance — authoritative from backend
 	isActive: boolean;
+	showInOperationsPortal?: boolean;
 	createdAt: string;
 }
 
@@ -30,4 +31,11 @@ export interface UpdateBankRequest {
 /** Response from POST /api/bank/{id}/toggle-status */
 export interface BankToggleStatusResponse {
 	message: string;
+	isActive?: boolean;
+}
+
+/** Response from POST /api/bank/{id}/toggle-operations-visibility */
+export interface BankOperationsVisibilityResponse {
+	message: string;
+	showInOperationsPortal: boolean;
 }

@@ -4,7 +4,8 @@
 		createAccountsStaff,
 		createSalesStaff,
 		createOperationalStaff,
-		createHrStaff
+		createHrStaff,
+		createOtherStaff
 	} from '../api/staffs-api';
 	import { toast } from '$lib/stores/toast';
 	import {
@@ -13,6 +14,7 @@
 		Briefcase,
 		Wrench,
 		UserCog,
+		IdCard,
 		UserPlus,
 		Loader2,
 		ShieldCheck,
@@ -66,8 +68,22 @@
 			email: '',
 			password: '',
 			role: 'hr_manager' as 'hr_admin' | 'hr_manager' | 'hr_viewer'
+		},
+		other: {
+			name: '',
+			email: '',
+			password: '',
+			role: 'Software Developer'
 		}
 	});
+
+	const OTHER_STAFF_ROLE_PRESETS = [
+		'Software Developer',
+		'Company Admin',
+		'Dummy Staff',
+		'Driver',
+		'Office Boy'
+	];
 
 	let loading = $state(false);
 	let errorMsg = $state<string | null>(null);
@@ -85,6 +101,7 @@
 			permHolidays: true
 		};
 		forms.hr = { name: '', email: '', password: '', role: 'hr_manager' };
+		forms.other = { name: '', email: '', password: '', role: 'Software Developer' };
 		errorMsg = null;
 		loading = false;
 	}
@@ -99,7 +116,12 @@
 		errorMsg = null;
 
 		const currentForm = forms[selectedPortal];
-		if (!currentForm.name.trim() || !currentForm.email.trim() || !currentForm.password.trim()) {
+		if (selectedPortal === 'other') {
+			if (!currentForm.name.trim() || !forms.other.role.trim()) {
+				errorMsg = 'Please fill in Name and Role / Designation.';
+				return;
+			}
+		} else if (!currentForm.name.trim() || !currentForm.email.trim() || !currentForm.password.trim()) {
 			errorMsg = 'Please fill in all required fields (Name, Email, Password).';
 			return;
 		}
@@ -133,6 +155,14 @@
 					role: f.role
 				});
 				toast.success(`HR user "${f.name.trim()}" created successfully.`);
+			} else if (selectedPortal === 'other') {
+				const f = forms.other;
+				await createOtherStaff({
+					name: f.name.trim(),
+					email: f.email.trim() ? f.email.trim() : null,
+					role: f.role.trim()
+				});
+				toast.success(`Other staff "${f.name.trim()}" (${f.role.trim()}) created successfully.`);
 			} else {
 				const f = forms.operational;
 				const permissions: string[] =
@@ -205,57 +235,70 @@
 					<span class="text-xs font-bold text-foreground uppercase tracking-wider block"
 						>1. Select Target Portal</span
 					>
-					<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+					<div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
 						<!-- Accounts Portal -->
 						<button
 							type="button"
 							onclick={() => { selectedPortal = 'accounts'; errorMsg = null; }}
-							class="p-3 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
+							class="p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
 								{selectedPortal === 'accounts'
 								? 'border-blue-500 bg-blue-500/10 text-blue-600 shadow-sm ring-1 ring-blue-500/30'
 								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<Building2 class="h-5 w-5" />
-							<span class="text-xs font-bold">Accounts</span>
+							<Building2 class="h-4.5 w-4.5" />
+							<span class="text-[11px] font-bold">Accounts</span>
 						</button>
 
 						<!-- Sales Portal -->
 						<button
 							type="button"
 							onclick={() => { selectedPortal = 'sales'; errorMsg = null; }}
-							class="p-3 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
+							class="p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
 								{selectedPortal === 'sales'
 								? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 shadow-sm ring-1 ring-emerald-500/30'
 								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<Briefcase class="h-5 w-5" />
-							<span class="text-xs font-bold">Sales</span>
+							<Briefcase class="h-4.5 w-4.5" />
+							<span class="text-[11px] font-bold">Sales</span>
 						</button>
 
 						<!-- Operational Portal -->
 						<button
 							type="button"
 							onclick={() => { selectedPortal = 'operational'; errorMsg = null; }}
-							class="p-3 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
+							class="p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
 								{selectedPortal === 'operational'
 								? 'border-purple-500 bg-purple-500/10 text-purple-600 shadow-sm ring-1 ring-purple-500/30'
 								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<Wrench class="h-5 w-5" />
-							<span class="text-xs font-bold">Operational</span>
+							<Wrench class="h-4.5 w-4.5" />
+							<span class="text-[11px] font-bold">Operational</span>
 						</button>
 
 						<!-- HR Portal -->
 						<button
 							type="button"
 							onclick={() => { selectedPortal = 'hr'; errorMsg = null; }}
-							class="p-3 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
+							class="p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none
 								{selectedPortal === 'hr'
 								? 'border-teal-500 bg-teal-500/10 text-teal-600 shadow-sm ring-1 ring-teal-500/30'
 								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
 						>
-							<UserCog class="h-5 w-5" />
-							<span class="text-xs font-bold">HR Portal</span>
+							<UserCog class="h-4.5 w-4.5" />
+							<span class="text-[11px] font-bold">HR Portal</span>
+						</button>
+
+						<!-- Other Staff (Directory & Payroll only) -->
+						<button
+							type="button"
+							onclick={() => { selectedPortal = 'other'; errorMsg = null; }}
+							class="p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all cursor-pointer select-none col-span-2 sm:col-span-1
+								{selectedPortal === 'other'
+								? 'border-amber-500 bg-amber-500/10 text-amber-600 shadow-sm ring-1 ring-amber-500/30'
+								: 'border-border bg-background text-muted-foreground hover:bg-muted/40'}"
+						>
+							<IdCard class="h-4.5 w-4.5" />
+							<span class="text-[11px] font-bold">Other Staff</span>
 						</button>
 					</div>
 				</div>
@@ -295,33 +338,35 @@
 					<div class="space-y-1.5">
 						<label for="email" class="text-xs font-semibold text-foreground flex items-center gap-1.5">
 							<Mail class="h-3.5 w-3.5 text-muted-foreground" />
-							Email Address <span class="text-destructive">*</span>
+							Email Address {#if selectedPortal !== 'other'}<span class="text-destructive">*</span>{:else}<span class="text-[10px] font-normal text-muted-foreground">(Optional)</span>{/if}
 						</label>
 						<input
 							id="email"
 							type="email"
-							placeholder="e.g. johndoe@texas.com"
+							placeholder={selectedPortal === 'other' ? 'e.g. dev@texas.com (optional)' : 'e.g. johndoe@texas.com'}
 							bind:value={forms[selectedPortal].email}
-							required
+							required={selectedPortal !== 'other'}
 							class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 						/>
 					</div>
 
-					<!-- Password -->
-					<div class="space-y-1.5">
-						<label for="password" class="text-xs font-semibold text-foreground flex items-center gap-1.5">
-							<Lock class="h-3.5 w-3.5 text-muted-foreground" />
-							Password <span class="text-destructive">*</span>
-						</label>
-						<input
-							id="password"
-							type="password"
-							placeholder="••••••••"
-							bind:value={forms[selectedPortal].password}
-							required
-							class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 font-mono"
-						/>
-					</div>
+					<!-- Password (hidden for Other Staff) -->
+					{#if selectedPortal !== 'other'}
+						<div class="space-y-1.5">
+							<label for="password" class="text-xs font-semibold text-foreground flex items-center gap-1.5">
+								<Lock class="h-3.5 w-3.5 text-muted-foreground" />
+								Password <span class="text-destructive">*</span>
+							</label>
+							<input
+								id="password"
+								type="password"
+								placeholder="••••••••"
+								bind:value={forms[selectedPortal].password}
+								required
+								class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 font-mono"
+							/>
+						</div>
+					{/if}
 
 					<!-- Portal-Specific Role / Permission Config -->
 					{#if selectedPortal === 'accounts'}
@@ -534,6 +579,46 @@
 									<span class="text-xs">HR Admin</span>
 									<span class="text-[10px] font-normal opacity-80">Full Control</span>
 								</label>
+							</div>
+						</div>
+					{:else if selectedPortal === 'other'}
+						<div class="space-y-3 pt-2 border-t border-border/60">
+							<div class="space-y-1.5">
+								<label for="other-role" class="text-xs font-bold text-foreground block">
+									Staff Role / Designation <span class="text-destructive">*</span>
+								</label>
+								<div class="flex flex-wrap gap-1.5">
+									{#each OTHER_STAFF_ROLE_PRESETS as preset}
+										<button
+											type="button"
+											onclick={() => (forms.other.role = preset)}
+											class="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer
+												{forms.other.role.trim().toLowerCase() === preset.toLowerCase()
+												? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+												: 'border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/40'}"
+										>
+											{preset}
+										</button>
+									{/each}
+								</div>
+								<input
+									id="other-role"
+									type="text"
+									placeholder="e.g. Software Developer, Company Admin, Dummy Staff"
+									bind:value={forms.other.role}
+									required
+									class="w-full h-9 px-3 bg-background border border-border rounded-xl text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+								/>
+							</div>
+
+							<div class="p-3 bg-amber-500/10 border border-amber-200/60 rounded-xl text-xs space-y-1">
+								<p class="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+									<IdCard class="h-4 w-4 text-amber-600" />
+									Directory &amp; Payroll Staff Only
+								</p>
+								<p class="text-[11px] text-amber-700 dark:text-amber-400">
+									No Accounts Portal login is created. Use this for Software Developers, Company Admins, Dummy Staff, Drivers, or custom roles.
+								</p>
 							</div>
 						</div>
 					{/if}

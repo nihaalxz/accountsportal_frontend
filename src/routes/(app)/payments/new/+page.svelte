@@ -18,6 +18,7 @@
 		createOutgoingTransaction
 	} from '$features/financial-transactions/api';
 	import { createIdempotentOperation } from '$lib/utils/idempotency';
+	import { createHeadDiscount } from '$features/head-discounts/api';
 	import type { ExpenseHeaderResponse, ExpensePaymentMethod } from '$features/expenses/types';
 	import { getBucketDirection, getBucketSourceLabel, getBucketHelpText } from '$features/expenses/types';
 	import type { AccountResponse } from '$features/cash-accounts/types';
@@ -49,7 +50,9 @@
 		Users,
 		User,
 		ShieldCheck,
-		AlertCircle
+		AlertCircle,
+		BadgePercent,
+		Info
 	} from 'lucide-svelte';
 
 	import { page } from '$app/stores';
@@ -117,7 +120,7 @@
 
 	// Head Balance (Agents & Customers) fields
 	let headEntityType = $state<'customer' | 'agent'>('customer');
-	let headOperationType = $state<'withdraw'>('withdraw');
+	let headOperationType = $state<'withdraw' | 'discount'>('withdraw');
 	let headCustomerId = $state<string | number>('');
 	let headAgentId = $state<string | number>('');
 	let headPaymentMethod = $state<'cash' | 'bank'>('cash');
@@ -186,7 +189,7 @@
 	const categoryBucket = $derived(selectedCategory?.category || 'Expenses');
 	const direction = $derived.by(() => {
 		if (activeTab === 'head') {
-			return 'outgoing';
+			return headOperationType === 'discount' ? 'incoming' : 'outgoing';
 		}
 		return getBucketDirection(categoryBucket, isSupplierTransaction ? supplierPaymentType : undefined);
 	});
@@ -287,7 +290,9 @@
 
 	const calculatedHeadBalanceAfter = $derived.by(() => {
 		const numAmt = parseFloat(headAmount || '0') || 0;
-		return selectedHeadEntityBalance - numAmt;
+		return headOperationType === 'discount'
+			? selectedHeadEntityBalance + numAmt
+			: selectedHeadEntityBalance - numAmt;
 	});
 
 	const selectedHeadCashAccount = $derived(
@@ -353,7 +358,12 @@
 
 	function updateHeadDescription() {
 		const entName = selectedHeadEntityName || (headEntityType === 'agent' ? 'Agent' : 'Customer');
-		headDescription = `Withdrawal from ${headEntityType === 'agent' ? 'Agent' : 'Customer'} balance for ${entName}`;
+		const entityLabel = headEntityType === 'agent' ? 'Agent' : 'Customer';
+		if (headOperationType === 'discount') {
+			headDescription = `Discount credit for ${entityLabel} ${entName}`;
+		} else {
+			headDescription = `Withdrawal from ${entityLabel} balance for ${entName}`;
+		}
 	}
 
 	async function handleHeadSubmit() {
@@ -363,14 +373,53 @@
 			return;
 		}
 
-		if (selectedHeadEntity && selectedHeadEntityBalance <= 0) {
-			addToast('Cannot withdraw negative balance or zero balance.', 'error');
-			return;
-		}
-
 		const numAmt = parseFloat(headAmount);
 		if (isNaN(numAmt) || numAmt <= 0) {
 			addToast('Amount must be greater than zero.', 'error');
+			return;
+		}
+
+		if (headOperationType === 'discount') {
+			isSubmitting = true;
+			try {
+				const recipientType = headEntityType === 'agent' ? 'agent' : 'head';
+				const recipientId = Number(selectedId);
+				const desc = headDescription.trim() || `Discount credit for ${selectedHeadEntityName}`;
+				const res = await createHeadDiscount(
+					{
+						recipientType,
+						recipientId,
+						amount: numAmt,
+						description: desc,
+						reference: headReference.trim() || null,
+						notes: headNotes.trim() || null
+					},
+					idempotentOp.key
+				);
+				idempotentOp.retire();
+
+				if ((res.status || '').toLowerCase() === 'approved') {
+					addToast(
+						`Discount ${res.documentNumber} approved & credited ${numAmt.toFixed(3)} BHD to ${selectedHeadEntityName}'s wallet.`,
+						'success'
+					);
+				} else {
+					addToast(
+						`Discount ${res.documentNumber} submitted for Master Accountant approval.`,
+						'info'
+					);
+				}
+				goto('/payments?tab=discounts');
+			} catch (err: any) {
+				addToast(err.message || 'Failed to submit head discount.', 'error');
+			} finally {
+				isSubmitting = false;
+			}
+			return;
+		}
+
+		if (selectedHeadEntity && selectedHeadEntityBalance <= 0) {
+			addToast('Cannot withdraw negative balance or zero balance.', 'error');
 			return;
 		}
 
@@ -901,13 +950,64 @@
 		<!-- TAB 1: HEAD BALANCE WITHDRAWAL (AGENTS & CUSTOMERS)                      -->
 		<!-- ════════════════════════════════════════════════════════════════════════ -->
 		{#if activeTab === 'head'}
-			<div class="p-4 bg-rose-500/5 border border-rose-500/20 rounded-xl space-y-4 animate-in fade-in duration-200">
+			<div class={[
+				'p-4 border rounded-xl space-y-4 animate-in fade-in duration-200',
+				headOperationType === 'discount' ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-rose-500/5 border-rose-500/20'
+			].join(' ')}>
 				<div class="flex items-center justify-between pb-2 border-b border-border/60">
 					<div class="flex items-center gap-2">
-						<Users class="h-4 w-4 text-rose-600" />
-						<span class="font-bold text-foreground">Head Balance Withdrawal</span>
+						{#if headOperationType === 'discount'}
+							<BadgePercent class="h-4 w-4 text-emerald-600" />
+							<span class="font-bold text-foreground">Customer & Agent Wallet Discount</span>
+						{:else}
+							<Users class="h-4 w-4 text-rose-600" />
+							<span class="font-bold text-foreground">Head Balance Withdrawal</span>
+						{/if}
 					</div>
 					<span class="text-[11px] text-muted-foreground font-medium">Agents & Customers</span>
+				</div>
+
+				<!-- Operation Type Toggle: Balance Withdrawal vs Discount Credit -->
+				<div class="space-y-1.5 pt-1">
+					<span class="block font-semibold text-muted-foreground">Operation Type</span>
+					<div class="grid grid-cols-2 gap-2 bg-muted/30 p-1 rounded-xl">
+						<button
+							type="button"
+							class={['py-2 px-3 text-center rounded-lg font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
+								headOperationType === 'withdraw'
+									? 'bg-card text-rose-600 font-bold shadow-xs border border-rose-500/30'
+									: 'text-muted-foreground hover:text-foreground'
+							].join(' ')}
+							onclick={() => {
+								headOperationType = 'withdraw';
+								updateHeadDescription();
+							}}
+						>
+							<ArrowUpRight class="h-3.5 w-3.5" />
+							<span>Balance Withdrawal</span>
+						</button>
+						<button
+							type="button"
+							class={['py-2 px-3 text-center rounded-lg font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
+								headOperationType === 'discount'
+									? 'bg-card text-emerald-600 font-bold shadow-xs border border-emerald-500/30'
+									: 'text-muted-foreground hover:text-foreground'
+							].join(' ')}
+							onclick={() => {
+								headOperationType = 'discount';
+								updateHeadDescription();
+							}}
+						>
+							<BadgePercent class="h-3.5 w-3.5" />
+							<span>Head Discount (Wallet Credit)</span>
+						</button>
+					</div>
+					{#if headOperationType === 'discount'}
+						<p class="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+							<Info class="h-3.5 w-3.5 shrink-0" />
+							<span>Credits a positive discount directly to the selected {headEntityType === 'agent' ? 'Agent' : 'Customer'}'s wallet (no Cash or Bank account affected). Reflects on their statement as <strong>Discount</strong>.</span>
+						</p>
+					{/if}
 				</div>
 
 				<!-- Step 1: Entity Type Selector (Customer vs Agent) -->
@@ -980,7 +1080,7 @@
 
 				<!-- Live Balance Preview Banner -->
 				{#if selectedHeadEntity}
-					{#if selectedHeadEntityBalance <= 0}
+					{#if headOperationType === 'withdraw' && selectedHeadEntityBalance <= 0}
 						<div class="p-3.5 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-start gap-2.5 text-xs text-rose-700 dark:text-rose-300 animate-in fade-in duration-200">
 							<AlertCircle class="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
 							<div>
@@ -1002,14 +1102,14 @@
 						<div class="grid grid-cols-3 gap-2 text-center">
 							<div class="p-2 bg-muted/40 rounded-lg">
 								<span class="text-[10px] text-muted-foreground block font-medium">Current Balance</span>
-								<span class="text-xs font-bold font-mono {selectedHeadEntityBalance <= 0 ? 'text-rose-600' : 'text-foreground'} block">
+								<span class="text-xs font-bold font-mono {headOperationType === 'withdraw' && selectedHeadEntityBalance <= 0 ? 'text-rose-600' : 'text-foreground'} block">
 									<MoneyDisplay amount={selectedHeadEntityBalance} />
 								</span>
 							</div>
 							<div class="p-2 bg-muted/40 rounded-lg">
-								<span class="text-[10px] text-muted-foreground block font-medium">Txn Amount</span>
-								<span class="text-xs font-bold font-mono text-rose-600 block">
-									-{parseFloat(headAmount || '0').toFixed(3)} BHD
+								<span class="text-[10px] text-muted-foreground block font-medium">{headOperationType === 'discount' ? 'Discount Credit' : 'Txn Amount'}</span>
+								<span class="text-xs font-bold font-mono {headOperationType === 'discount' ? 'text-emerald-600' : 'text-rose-600'} block">
+									{headOperationType === 'discount' ? '+' : '-'}{parseFloat(headAmount || '0').toFixed(3)} BHD
 								</span>
 							</div>
 							<div class="p-2 bg-muted/40 rounded-lg">
@@ -1022,6 +1122,7 @@
 					</div>
 				{/if}
 
+				{#if headOperationType === 'withdraw'}
 				<!-- Step 3: Paying Company Account (Cash / Bank) -->
 				<div class="space-y-3 pt-2 border-t border-border/50">
 					<div class="space-y-1.5">
@@ -1104,13 +1205,14 @@
 						</div>
 					{/if}
 				</div>
+				{/if}
 
 				<!-- Step 4: Amount & Reference Number -->
 				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/50">
 					<div class="space-y-1.5">
 						<label for="head-amount-input" class="font-semibold text-foreground flex items-center justify-between">
 							<span>Amount (BHD) <span class="text-red-500">*</span></span>
-							{#if selectedHeadEntity && selectedHeadEntityBalance > 0}
+							{#if headOperationType === 'withdraw' && selectedHeadEntity && selectedHeadEntityBalance > 0}
 								<button
 									type="button"
 									onclick={() => headAmount = selectedHeadEntityBalance.toFixed(3)}
@@ -1126,7 +1228,7 @@
 							step="0.001"
 							min="0.001"
 							placeholder="0.000"
-							class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-rose-500/30 font-mono font-bold"
+							class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 {headOperationType === 'discount' ? 'focus:ring-emerald-500/30' : 'focus:ring-rose-500/30'} font-mono font-bold"
 							bind:value={headAmount}
 							required
 						/>
@@ -1134,13 +1236,13 @@
 
 					<div class="space-y-1.5">
 						<label for="head-ref-input" class="font-semibold text-foreground">
-							Reference / Cheque / Slip No.
+							{headOperationType === 'discount' ? 'Discount Reference / Voucher No.' : 'Reference / Cheque / Slip No.'}
 						</label>
 						<input
 							id="head-ref-input"
 							type="text"
-							placeholder="e.g. SLIP-9923 / CHQ-1048"
-							class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-rose-500/30"
+							placeholder={headOperationType === 'discount' ? 'e.g. DISC-PROMO / INV-102' : 'e.g. SLIP-9923 / CHQ-1048'}
+							class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs text-foreground focus:outline-none focus:ring-2 {headOperationType === 'discount' ? 'focus:ring-emerald-500/30' : 'focus:ring-rose-500/30'}"
 							bind:value={headReference}
 						/>
 					</div>
@@ -1153,11 +1255,24 @@
 						id="head-desc-input"
 						type="text"
 						required
-						placeholder="Purpose of head balance withdrawal..."
-						class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500/30 text-foreground"
+						placeholder={headOperationType === 'discount' ? 'Reason or narrative for customer/agent discount...' : 'Purpose of head balance withdrawal...'}
+						class="h-10 w-full bg-background border border-border rounded-xl px-3 text-xs focus:outline-none focus:ring-2 {headOperationType === 'discount' ? 'focus:ring-emerald-500/30' : 'focus:ring-rose-500/30'} text-foreground"
 						bind:value={headDescription}
 					/>
 				</div>
+
+				{#if headOperationType === 'discount'}
+					<div class="space-y-1.5">
+						<label for="head-notes-input" class="font-semibold text-muted-foreground">Internal Notes (Optional)</label>
+						<textarea
+							id="head-notes-input"
+							rows="2"
+							placeholder="Add optional internal remarks for audit or Master Accountant review..."
+							class="w-full bg-background border border-border rounded-xl p-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 text-foreground resize-y"
+							bind:value={headNotes}
+						></textarea>
+					</div>
+				{/if}
 			</div>
 
 		<!-- ════════════════════════════════════════════════════════════════════════ -->
@@ -1826,14 +1941,16 @@
 			<Button
 				type="submit"
 				class={['rounded-xl px-6 py-4.5 font-semibold cursor-pointer shadow-sm',
+					activeTab === 'head' && headOperationType === 'discount' ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-bold' :
 					activeTab === 'head' ? (selectedHeadEntity && selectedHeadEntityBalance <= 0 ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-rose-600 hover:bg-rose-700 text-white font-bold') :
 					activeTab === 'contra' ? 'bg-amber-500 hover:bg-amber-600 text-white font-bold' :
 					activeTab === 'salary' ? 'bg-amber-600 hover:bg-amber-700 text-white' :
 					isSupplierTransaction ? 'bg-purple-600 hover:bg-purple-700 text-white' : ''
 				].join(' ')}
-				disabled={isSubmitting || isLoadingData || (activeTab === 'head' && selectedHeadEntity && selectedHeadEntityBalance <= 0)}
+				disabled={isSubmitting || isLoadingData || (activeTab === 'head' && headOperationType === 'withdraw' && selectedHeadEntity && selectedHeadEntityBalance <= 0)}
 			>
 				{isSubmitting ? 'Posting...' :
+					activeTab === 'head' && headOperationType === 'discount' ? (hasRole('master_accountant') ? 'Post & Approve Discount' : 'Submit Discount for Approval') :
 					activeTab === 'head' && selectedHeadEntity && selectedHeadEntityBalance <= 0 ? 'Cannot Withdraw (Zero/Negative Balance)' :
 					activeTab === 'head' ? 'Post Balance Withdrawal' :
 					activeTab === 'contra' ? 'Post Contra Transfer' :

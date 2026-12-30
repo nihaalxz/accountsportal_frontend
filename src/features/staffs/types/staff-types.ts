@@ -1,4 +1,4 @@
-export type PortalType = 'accounts' | 'sales' | 'operational' | 'hr';
+export type PortalType = 'accounts' | 'sales' | 'operational' | 'hr' | 'other';
 
 export interface StaffUserResponse {
 	id: number;

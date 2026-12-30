@@ -52,11 +52,19 @@
 		XCircle,
 		Eye,
 		Check,
-		X
+		X,
+		ExternalLink
 	} from 'lucide-svelte';
+	import { BadgePercent } from 'lucide-svelte';
+	import {
+		getHeadDiscounts,
+		approveHeadDiscount,
+		rejectHeadDiscount,
+		type HeadDiscountResponse
+	} from '$features/head-discounts/api';
 
-	// Primary Tab: 'expenses' (General & Operational) | 'supplier' (Supplier Payments & Settlements)
-	let activePaymentTab = $state<'expenses' | 'supplier'>('expenses');
+	// Primary Tab: 'expenses' (General & Operational) | 'supplier' (Supplier Payments & Settlements) | 'discounts' (Head Discounts)
+	let activePaymentTab = $state<'expenses' | 'supplier' | 'discounts'>('expenses');
 
 	// Operational Expenses Data
 	let expenses = $state<ExpenseResponse[]>([]);
@@ -68,6 +76,15 @@
 	let suppliers = $state<SupplierResponse[]>([]);
 	let cashAccounts = $state<AccountResponse[]>([]);
 	let bankAccounts = $state<BankResponse[]>([]);
+
+	// Head Discounts Data
+	let headDiscounts = $state<HeadDiscountResponse[]>([]);
+	let discSearchVal = $state('');
+	let discStatusFilter = $state('all');
+	let discRecipientFilter = $state('all');
+	let discPage = $state(1);
+	let discPageSize = $state(20);
+	let processingDiscountId = $state<number | null>(null);
 
 	let loading = $state(true);
 	let errorMsg = $state<string | null>(null);
@@ -133,6 +150,13 @@
 		supPage = 1;
 	});
 
+	$effect(() => {
+		void discStatusFilter;
+		void discRecipientFilter;
+		void discSearchVal;
+		discPage = 1;
+	});
+
 	let abortController: AbortController | null = null;
 
 	async function loadData() {
@@ -143,14 +167,15 @@
 		correlationId = '';
 
 		try {
-			const [expList, headersList, summaryData, spList, supList, cashList, bankList] = await Promise.all([
+			const [expList, headersList, summaryData, spList, supList, cashList, bankList, discList] = await Promise.all([
 				getExpenses(abortController.signal).catch(() => []),
 				getExpenseHeaders(abortController.signal).catch(() => []),
 				getExpenseSummary(abortController.signal).catch(() => null),
 				getSupplierPayments({}, abortController.signal).catch(() => []),
 				getSuppliers(abortController.signal).catch(() => []),
 				getAccounts(abortController.signal).catch(() => []),
-				getBanks(abortController.signal).catch(() => [])
+				getBanks(abortController.signal).catch(() => []),
+				getHeadDiscounts().catch(() => [])
 			]);
 
 			expenses = (Array.isArray(expList) ? expList : []).sort((a, b) => {
@@ -168,6 +193,9 @@
 			suppliers = Array.isArray(supList) ? supList : [];
 			cashAccounts = Array.isArray(cashList) ? cashList : (cashList as any)?.items || [];
 			bankAccounts = Array.isArray(bankList) ? bankList : (bankList as any)?.items || [];
+			headDiscounts = (Array.isArray(discList) ? discList : []).sort(
+				(a, b) => (parseDate(b.createdAt)?.getTime() ?? 0) - (parseDate(a.createdAt)?.getTime() ?? 0)
+			);
 		} catch (err: any) {
 			if (err.name === 'AbortError') return;
 			errorMsg = err.message || 'Failed to load payments history.';
@@ -504,6 +532,8 @@
 		const tabParam = $page.url.searchParams.get('tab');
 		if (tabParam === 'supplier' || tabParam === 'suppliers') {
 			activePaymentTab = 'supplier';
+		} else if (tabParam === 'discounts' || tabParam === 'discount') {
+			activePaymentTab = 'discounts';
 		}
 
 		loadData();
@@ -511,6 +541,57 @@
 			if (abortController) abortController.abort();
 		};
 	});
+
+	const filteredHeadDiscounts = $derived.by(() => {
+		const q = discSearchVal.trim().toLowerCase();
+		return headDiscounts.filter((d) => {
+			if (discStatusFilter !== 'all' && (d.status || '').toLowerCase() !== discStatusFilter) {
+				return false;
+			}
+			if (discRecipientFilter !== 'all' && (d.recipientType || '').toLowerCase() !== discRecipientFilter) {
+				return false;
+			}
+			if (q) {
+				return (
+					(d.documentNumber || '').toLowerCase().includes(q) ||
+					(d.recipientName || '').toLowerCase().includes(q) ||
+					(d.description || '').toLowerCase().includes(q) ||
+					(d.reference || '').toLowerCase().includes(q)
+				);
+			}
+			return true;
+		});
+	});
+
+	const pagedHeadDiscounts = $derived.by(() => paginate(filteredHeadDiscounts, discPage, discPageSize));
+
+	async function handleApproveDiscount(d: HeadDiscountResponse, e: Event) {
+		e.stopPropagation();
+		processingDiscountId = d.id;
+		try {
+			await approveHeadDiscount(d.id, d.rowVersion);
+			toast.success(`Discount ${d.documentNumber} approved.`);
+			await loadData();
+		} catch (err: any) {
+			toast.error(err?.message || 'Approval failed.');
+		} finally {
+			processingDiscountId = null;
+		}
+	}
+
+	async function handleRejectDiscount(d: HeadDiscountResponse, e: Event) {
+		e.stopPropagation();
+		processingDiscountId = d.id;
+		try {
+			await rejectHeadDiscount(d.id, 'Rejected from Payments view');
+			toast.success(`Discount ${d.documentNumber} rejected.`);
+			await loadData();
+		} catch (err: any) {
+			toast.error(err?.message || 'Rejection failed.');
+		} finally {
+			processingDiscountId = null;
+		}
+	}
 
 	function getBucketBadgeStyle(cat: string): { bg: string; label: string } {
 		const norm = (cat || '').toLowerCase();
@@ -606,6 +687,26 @@
 				activePaymentTab === 'supplier' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold'
 			].join(' ')}>
 				{supplierPayments.length}
+			</span>
+		</button>
+
+		<button
+			type="button"
+			class={[
+				'px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2',
+				activePaymentTab === 'discounts'
+					? 'bg-emerald-600 text-white shadow-xs'
+					: 'text-muted-foreground hover:text-foreground'
+			].join(' ')}
+			onclick={() => (activePaymentTab = 'discounts')}
+		>
+			<BadgePercent class="h-4 w-4" />
+			<span>Head Discounts</span>
+			<span class={[
+				'px-1.5 py-0.5 rounded-md text-[10px] font-mono',
+				activePaymentTab === 'discounts' ? 'bg-white/20 text-white' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold'
+			].join(' ')}>
+				{headDiscounts.length}
 			</span>
 		</button>
 	</div>
@@ -1018,7 +1119,7 @@
 				/>
 			{/if}
 		{/if}
-	{:else}
+	{:else if activePaymentTab === 'supplier'}
 		<!-- ═══════════════════════════════════════════════════════════════════════════════ -->
 		<!-- TAB 2: SUPPLIER PAYMENTS & SETTLEMENTS                                           -->
 		<!-- ═══════════════════════════════════════════════════════════════════════════════ -->
@@ -1413,6 +1514,163 @@
 					}}
 				/>
 			{/if}
+		{/if}
+	{:else if activePaymentTab === 'discounts'}
+		<div class="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-3">
+			<div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+				<div class="relative flex-1">
+					<Search class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+					<input
+						type="text"
+						placeholder="Search by Discount #, Customer/Agent, Reference, or Narrative..."
+						class="pl-9 h-10 w-full bg-background border border-border rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 text-foreground"
+						bind:value={discSearchVal}
+					/>
+				</div>
+				<div class="flex items-center gap-2 flex-wrap">
+					{#each ['all', 'pending', 'approved', 'rejected'] as st}
+						<button
+							type="button"
+							class={[
+								'px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer capitalize',
+								discStatusFilter === st
+									? 'bg-emerald-600 border-emerald-600 text-white'
+									: 'bg-background border-border text-muted-foreground hover:text-foreground'
+							].join(' ')}
+							onclick={() => (discStatusFilter = st)}
+						>
+							{st}
+						</button>
+					{/each}
+					<select
+						class="h-8 bg-background border border-border rounded-lg px-2 text-[11px] text-foreground focus:outline-none cursor-pointer"
+						bind:value={discRecipientFilter}
+					>
+						<option value="all">All Parties</option>
+						<option value="head">Customers</option>
+						<option value="agent">Agents</option>
+					</select>
+				</div>
+			</div>
+		</div>
+
+		{#if loading}
+			<div class="bg-card border border-border rounded-2xl overflow-hidden shadow-xs">
+				<FinancialTableSkeleton rows={5} columns={7} />
+			</div>
+		{:else if filteredHeadDiscounts.length === 0}
+			<EmptyState
+				title="No head discounts found"
+				description="No customer or agent discount credits match the current filters."
+				icon={BadgePercent}
+			/>
+		{:else}
+			<div class="bg-card border border-border rounded-2xl overflow-hidden shadow-xs">
+				<div class="overflow-x-auto">
+					<table class="w-full min-w-[900px] text-left border-collapse text-xs">
+						<thead>
+							<tr class="bg-muted/30 border-b border-border text-muted-foreground font-semibold">
+								<th class="p-4 w-36">Discount Ref</th>
+								<th class="p-4 w-52">Customer / Agent</th>
+								<th class="p-4 w-32">Reference</th>
+								<th class="p-4">Description</th>
+								<th class="p-4 w-28">Date</th>
+								<th class="p-4 w-28 text-right">Amount</th>
+								<th class="p-4 w-28 text-center">Status</th>
+								<th class="p-4 w-28 text-center">Actions</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-border/60">
+							{#each pagedHeadDiscounts.items as d (d.id)}
+								<tr
+									class="hover:bg-muted/10 transition-colors cursor-pointer"
+									onclick={() => goto(`/pending-approvals/head-discount/${d.id}`)}
+								>
+									<td class="p-4 font-mono font-bold text-foreground">{d.documentNumber}</td>
+									<td class="p-4">
+										<div class="flex flex-col">
+											<span class="font-bold text-foreground truncate max-w-[190px]">{d.recipientName}</span>
+											<span class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+												{(d.recipientType || '').toLowerCase() === 'agent' ? 'Agent Wallet' : 'Customer Head'}
+											</span>
+										</div>
+									</td>
+									<td class="p-4 font-mono text-muted-foreground truncate max-w-[120px]">{d.reference || '—'}</td>
+									<td class="p-4 text-foreground truncate max-w-[240px]" title={d.description}>{d.description}</td>
+									<td class="p-4 text-muted-foreground whitespace-nowrap">{d.requestedAt ? formatDateOnly(d.requestedAt) : '—'}</td>
+									<td class="p-4 text-right font-mono font-bold text-emerald-600 whitespace-nowrap">
+										+<MoneyDisplay amount={d.amount} />
+									</td>
+									<td class="p-4 text-center">
+										<FinancialStatusBadge status={d.status} size="sm" />
+									</td>
+									<td class="p-4 text-center">
+										<div class="flex items-center justify-center gap-1" onclick={(e) => e.stopPropagation()}>
+											{#if (d.status || '').toLowerCase() === 'pending' && hasRole('master_accountant')}
+												<button
+													type="button"
+													disabled={processingDiscountId === d.id}
+													class="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+													title="Approve Discount"
+													onclick={(e) => handleApproveDiscount(d, e)}
+												>
+													<Check class="h-3.5 w-3.5" />
+												</button>
+												<button
+													type="button"
+													disabled={processingDiscountId === d.id}
+													class="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
+													title="Reject Discount"
+													onclick={(e) => handleRejectDiscount(d, e)}
+												>
+													<X class="h-3.5 w-3.5" />
+												</button>
+											{/if}
+											<button
+												type="button"
+												class="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 cursor-pointer"
+												title="View Discount Details"
+												onclick={(e) => {
+													e.stopPropagation();
+													goto(`/pending-approvals/head-discount/${d.id}`);
+												}}
+											>
+												<Eye class="h-3.5 w-3.5" />
+											</button>
+											<button
+												type="button"
+												class="p-1.5 rounded-lg text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+												title="Open Customer/Agent Statement"
+												onclick={(e) => {
+													e.stopPropagation();
+													const partyType = (d.recipientType || '').toLowerCase() === 'agent' ? 'agent' : 'customer';
+													goto(`/sales/ledger?accountId=${d.recipientId}&accountType=${partyType}`);
+												}}
+											>
+												<ExternalLink class="h-3.5 w-3.5" />
+											</button>
+										</div>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</div>
+			<PaginationBar
+				page={pagedHeadDiscounts.safePage}
+				pageSize={discPageSize}
+				totalItems={pagedHeadDiscounts.totalItems}
+				totalPages={pagedHeadDiscounts.totalPages}
+				start={pagedHeadDiscounts.start}
+				end={pagedHeadDiscounts.end}
+				{loading}
+				onPageChange={(next) => (discPage = next)}
+				onPageSizeChange={(nextSize) => {
+					discPageSize = nextSize;
+					discPage = 1;
+				}}
+			/>
 		{/if}
 	{/if}
 </div>

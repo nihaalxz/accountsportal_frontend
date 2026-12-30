@@ -539,6 +539,9 @@
 								class="w-full h-10 px-3 rounded-xl border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
 							/>
 							<datalist id="other-staff-roles">
+								<option value="Software Developer"></option>
+								<option value="Company Admin"></option>
+								<option value="Dummy Staff"></option>
 								<option value="Driver"></option>
 								<option value="Cleaner"></option>
 								<option value="Office Boy"></option>

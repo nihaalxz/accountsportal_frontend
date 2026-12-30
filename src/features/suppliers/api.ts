@@ -24,8 +24,24 @@ import type {
 } from './types';
 
 // Supplier CRUD
-export async function getSuppliers(signal?: AbortSignal): Promise<SupplierResponse[]> {
-	return apiFetch<SupplierResponse[]>('/api/Supplier', { signal });
+export async function getSuppliers(
+	signal?: AbortSignal,
+	options: { activeOnly?: boolean } = {}
+): Promise<SupplierResponse[]> {
+	return apiFetch<SupplierResponse[]>('/api/Supplier', {
+		params: options.activeOnly ? { activeOnly: true } : undefined,
+		signal
+	});
+}
+
+export async function toggleSupplierStatus(
+	id: number,
+	signal?: AbortSignal
+): Promise<{ message: string; isActive: boolean }> {
+	return apiFetch<{ message: string; isActive: boolean }>(`/api/Supplier/${id}/toggle-status`, {
+		method: 'POST',
+		signal
+	});
 }
 
 export async function createSupplier(
