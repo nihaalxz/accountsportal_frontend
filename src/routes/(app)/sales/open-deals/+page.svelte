@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/stores';
 	import { apiFetch } from '$lib/api/api-client';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import { DateDisplay } from '$lib/components';
@@ -22,11 +23,13 @@
 		Compass,
 		Clock,
 		Car,
-		Briefcase
+		Briefcase,
+		CheckCircle2,
+		Ban
 	} from 'lucide-svelte';
 
 	// ─── Interfaces ─────────────────────────────────────────────────────────────
-	interface OpenDealEntry {
+	interface BookingEntry {
 		id: number;
 		serviceType: string;
 		documentNumber: string;
@@ -54,8 +57,11 @@
 		name: string;
 	}
 
-	interface OpenDealsSummaryResponse {
+	interface BookingsSummaryResponse {
 		totalOpenDeals: number;
+		totalClosedDeals?: number;
+		totalCancelledDeals?: number;
+		totalBookings?: number;
 		totalSalesValue: number;
 		totalExpectedCost: number;
 		totalExpectedProfit: number;
@@ -70,15 +76,19 @@
 		totalPages: number;
 	}
 
+	type DealStatusFilter = 'all' | 'open' | 'closed' | 'cancelled';
+
 	// ─── Component State ────────────────────────────────────────────────────────
-	let dataList = $state<PagedResponse<OpenDealEntry> | null>(null);
-	let summary = $state<OpenDealsSummaryResponse | null>(null);
+	let dataList = $state<PagedResponse<BookingEntry> | null>(null);
+	let summary = $state<BookingsSummaryResponse | null>(null);
+	let allSummary = $state<BookingsSummaryResponse | null>(null);
 	let salesmen = $state<SalesmanOption[]>([]);
 	let loading = $state(false);
 	let currentPage = $state(1);
 	let pageSize = $state(10);
 	let searchVal = $state('');
 	let selectedService = $state('all');
+	let selectedDealStatus = $state<DealStatusFilter>('all');
 	let selectedSalesman = $state('');
 	let sortBy = $state('createdAt');
 	let sortDesc = $state(true);
@@ -108,18 +118,67 @@
 		salesmanName: { label: 'Salesman', visible: true },
 		mainDetails: { label: 'Specifications', visible: true },
 		payableAmount: { label: 'Payable Sale', visible: true },
+		processingStatus: { label: 'Process Status', visible: true },
 		isDealClosed: { label: 'Deal Status', visible: true },
 		createdAt: { label: 'Logged Date', visible: true }
 	});
 
 	let searchTimeout: any;
 
+	function isCancelledBooking(row: Pick<BookingEntry, 'processingStatus' | 'paymentStatus'>): boolean {
+		const proc = (row.processingStatus || '').trim().toLowerCase();
+		const pay = (row.paymentStatus || '').trim().toLowerCase();
+		return (
+			pay === 'cancelled' ||
+			proc === 'cancelled' ||
+			proc === 'deal_cancelled' ||
+			proc === 'deal cancelled' ||
+			proc === 'voided'
+		);
+	}
+
+	function getDealStatusLabel(row: Pick<BookingEntry, 'isDealClosed' | 'processingStatus' | 'paymentStatus'>): string {
+		if (isCancelledBooking(row)) return 'Deal Cancelled';
+		return row.isDealClosed ? 'Closed Deal' : 'Open Deal';
+	}
+
+	function getDealStatusBadgeClass(row: Pick<BookingEntry, 'isDealClosed' | 'processingStatus' | 'paymentStatus'>): string {
+		if (isCancelledBooking(row)) {
+			return 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800';
+		}
+		if (row.isDealClosed) {
+			return 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800';
+		}
+		return 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800';
+	}
+
+	function formatProcessStatus(status?: string | null): string {
+		const raw = (status || '').trim();
+		if (!raw) return '—';
+		return raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+	}
+
+	function buildQueryParams(includePaging = true, overrideDealStatus?: DealStatusFilter, includeService = true): Record<string, any> {
+		const params: Record<string, any> = {};
+		if (includePaging) {
+			params.page = currentPage;
+			params.pageSize = pageSize;
+		}
+		params.dealStatus = overrideDealStatus ?? selectedDealStatus;
+		if (includeService && selectedService !== 'all') params.serviceType = selectedService;
+		if (selectedSalesman) params.salesmanId = Number(selectedSalesman);
+		if (searchVal.trim()) params.search = searchVal.trim();
+		if (startDate) params.startDate = startDate;
+		if (endDate) params.endDate = endDate;
+		return params;
+	}
+
 	function handleSearchInput(val: string) {
 		clearTimeout(searchTimeout);
 		searchTimeout = setTimeout(() => {
 			searchVal = val;
 			currentPage = 1;
-			fetchBookings();
+			refreshAll();
 		}, 400);
 	}
 
@@ -137,25 +196,48 @@
 	async function fetchBookings() {
 		loading = true;
 		try {
-			const params: Record<string, any> = {
-				page: currentPage,
-				pageSize: pageSize
-			};
-
-			if (selectedService !== 'all') params.serviceType = selectedService;
-			if (selectedSalesman) params.salesmanId = Number(selectedSalesman);
-			if (searchVal.trim()) params.search = searchVal.trim();
-			if (startDate) params.startDate = startDate;
-			if (endDate) params.endDate = endDate;
-
-			const res = await apiFetch<PagedResponse<OpenDealEntry>>('api/sales-entries/open-deals', { params });
+			const res = await apiFetch<PagedResponse<BookingEntry>>('api/sales-entries/open-deals', {
+				params: buildQueryParams(true)
+			});
 			dataList = res;
 		} catch (err) {
-			console.error('Failed to load open deals list:', err);
-			toast.error('Failed to load open deals.');
+			console.error('Failed to load bookings list:', err);
+			toast.error('Failed to load bookings.');
 		} finally {
 			loading = false;
 		}
+	}
+
+	async function fetchSummary() {
+		try {
+			if (selectedDealStatus === 'all') {
+				const res = await apiFetch<BookingsSummaryResponse>('api/sales-entries/open-deals/summary', {
+					params: buildQueryParams(false, 'all', false)
+				});
+				if (res) {
+					summary = res;
+					allSummary = res;
+				}
+			} else {
+				const [filteredSummaryRes, allDealsSummaryRes] = await Promise.all([
+					apiFetch<BookingsSummaryResponse>('api/sales-entries/open-deals/summary', {
+						params: buildQueryParams(false, selectedDealStatus, false)
+					}),
+					apiFetch<BookingsSummaryResponse>('api/sales-entries/open-deals/summary', {
+						params: buildQueryParams(false, 'all', false)
+					})
+				]);
+				if (filteredSummaryRes) summary = filteredSummaryRes;
+				if (allDealsSummaryRes) allSummary = allDealsSummaryRes;
+			}
+		} catch (err) {
+			console.error('Failed to load bookings summary:', err);
+		}
+	}
+
+	function refreshAll() {
+		fetchBookings();
+		fetchSummary();
 	}
 
 	function handleSort(colName: string) {
@@ -182,23 +264,14 @@
 	async function exportToCSV() {
 		exportingCSV = true;
 		try {
-			const params: Record<string, any> = {
-				page: 1,
-				pageSize: 10000
-			};
-			if (selectedService !== 'all') params.serviceType = selectedService;
-			if (selectedSalesman) params.salesmanId = Number(selectedSalesman);
-			if (searchVal.trim()) params.search = searchVal.trim();
-			if (startDate) params.startDate = startDate;
-			if (endDate) params.endDate = endDate;
-
-			const res = await apiFetch<PagedResponse<OpenDealEntry>>('api/sales-entries/open-deals', { params }).catch((err) => {
-				console.warn('apiFetch open deals export failed, falling back to active list:', err);
+			const params = { ...buildQueryParams(false), page: 1, pageSize: 10000 };
+			const res = await apiFetch<PagedResponse<BookingEntry>>('api/sales-entries/open-deals', { params }).catch((err) => {
+				console.warn('apiFetch bookings export failed, falling back to active list:', err);
 				return null;
 			});
 			const items = res?.items || dataList?.items || [];
 			if (items.length === 0) {
-				toast.info('No open deal records available to export.');
+				toast.info('No booking records available to export.');
 				return;
 			}
 
@@ -211,16 +284,17 @@
 					if (k === 'country') return row.countryName || row.country || '';
 					if (k === 'mainDetails') return `${row.countryName || row.country ? 'Country: ' + (row.countryName || row.country) + ' - ' : ''}${row.mainDetails || ''}`;
 					if (k === 'payableAmount') return row.payableAmount != null ? Number(row.payableAmount).toFixed(3) : '0.000';
-					if (k === 'isDealClosed') return row.isDealClosed ? 'Closed' : 'Open Deal';
+					if (k === 'processingStatus') return formatProcessStatus(row.processingStatus);
+					if (k === 'isDealClosed') return getDealStatusLabel(row);
 					if (k === 'createdAt') return row.createdAt ? formatDateOnly(row.createdAt) : '';
 					return row[k] ?? '';
 				});
 			});
 
-			downloadCSV(`open_deals_export_${getBahrainDateString()}.csv`, headers, rows);
+			downloadCSV(`all_bookings_export_${getBahrainDateString()}.csv`, headers, rows);
 			toast.success('CSV exported successfully.');
 		} catch (err: any) {
-			console.error('Failed to export open deals CSV:', err);
+			console.error('Failed to export bookings CSV:', err);
 			toast.error('Failed to export CSV: ' + (err?.message || 'Unknown error'));
 		} finally {
 			exportingCSV = false;
@@ -262,26 +336,45 @@
 		fetchBookings();
 	}
 
-	async function fetchSummary() {
-		try {
-			const res = await apiFetch<OpenDealsSummaryResponse>('api/sales-entries/open-deals/summary');
-			if (res) {
-				summary = res;
-			}
-		} catch (err) {
-			console.error('Failed to load open deals summary:', err);
+	function handleDealStatusSelect(status: DealStatusFilter) {
+		selectedDealStatus = status;
+		currentPage = 1;
+		refreshAll();
+	}
+
+	function getServiceCount(svcId: string, svcLabel: string): number {
+		const s = summary;
+		if (!s) return 0;
+		if (svcId === 'all') {
+			return s.totalBookings ?? (s.totalOpenDeals + (s.totalClosedDeals ?? 0) + (s.totalCancelledDeals ?? 0));
 		}
+		const bd = s.serviceBreakdown || {};
+		return (
+			bd[svcLabel] ??
+			bd[svcId.charAt(0).toUpperCase() + svcId.slice(1)] ??
+			bd[svcId.toUpperCase()] ??
+			(svcId === 'flight' ? bd['Flight'] ?? 0 :
+			 svcId === 'hotel' ? bd['Hotel'] ?? 0 :
+			 svcId === 'visa' ? bd['Visa'] ?? 0 :
+			 svcId === 'holiday' ? bd['Holiday'] ?? 0 :
+			 svcId === 'vfs' ? bd['VFS'] ?? 0 :
+			 svcId === 'transport' ? bd['Transport'] ?? 0 :
+			 svcId === 'other' ? bd['Other'] ?? 0 : 0)
+		);
 	}
 
 	onMount(() => {
+		const urlDealStatus = ($page.url.searchParams.get('dealStatus') || '').trim().toLowerCase();
+		if (urlDealStatus === 'open' || urlDealStatus === 'closed' || urlDealStatus === 'cancelled' || urlDealStatus === 'all') {
+			selectedDealStatus = urlDealStatus;
+		}
 		loadSalesmen();
-		fetchBookings();
-		fetchSummary();
+		refreshAll();
 	});
 </script>
 
 <svelte:head>
-	<title>Open Deals — Accounts Portal</title>
+	<title>All Bookings — Accounts Portal</title>
 </svelte:head>
 
 <div class="space-y-6 print:space-y-0 print:p-0">
@@ -290,14 +383,29 @@
 		<div class="flex flex-col gap-1">
 			<div class="flex items-center gap-2">
 				<h1 class="text-xl font-bold text-foreground font-sans">
-					Open Deals
+					All Bookings
 				</h1>
-				<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-					Active Unclosed Deals
+				<span class={[
+					'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border',
+					selectedDealStatus === 'open'
+						? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
+						: selectedDealStatus === 'closed'
+							? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+							: selectedDealStatus === 'cancelled'
+								? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
+								: 'bg-primary/10 text-primary border-primary/20'
+				].join(' ')}>
+					{selectedDealStatus === 'open'
+						? 'Open Deals'
+						: selectedDealStatus === 'closed'
+							? 'Closed Deals'
+							: selectedDealStatus === 'cancelled'
+								? 'Deal Cancelled'
+								: 'All Services · Open & Closed'}
 				</span>
 			</div>
 			<p class="text-xs text-muted-foreground">
-				Workspace tracking all active bookings pending deal closure across all services.
+				Unified workspace tracking all bookings across all 7 services with Open Deal & Closed Deal filters.
 			</p>
 		</div>
 
@@ -315,7 +423,7 @@
 			<Button
 				variant="outline"
 				class="h-8.5 rounded-xl cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
-				onclick={() => { fetchBookings(); fetchSummary(); }}
+				onclick={refreshAll}
 				disabled={loading}
 			>
 				<RefreshCw class={['h-3.5 w-3.5', loading ? 'animate-spin' : ''].join(' ')} />
@@ -324,23 +432,99 @@
 		</div>
 	</div>
 
+	<!-- Deal Status Filter Cards (Clickable) -->
+	<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 print:hidden">
+		<button
+			type="button"
+			onclick={() => handleDealStatusSelect('all')}
+			class={[
+				'bg-card border rounded-2xl p-3.5 shadow-xs flex items-center gap-3 text-left transition-all cursor-pointer',
+				selectedDealStatus === 'all'
+					? 'border-primary ring-2 ring-primary/20 bg-primary/5'
+					: 'border-border hover:border-primary/40'
+			].join(' ')}
+		>
+			<div class="p-2 bg-primary/10 text-primary rounded-xl shrink-0">
+				<Layers class="h-4.5 w-4.5" />
+			</div>
+			<div class="min-w-0">
+				<p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">All Bookings</p>
+				<p class="text-base font-bold font-mono text-foreground">
+					{allSummary?.totalBookings ?? ((allSummary?.totalOpenDeals ?? 0) + (allSummary?.totalClosedDeals ?? 0) + (allSummary?.totalCancelledDeals ?? 0))}
+				</p>
+			</div>
+		</button>
+
+		<button
+			type="button"
+			onclick={() => handleDealStatusSelect('open')}
+			class={[
+				'bg-card border rounded-2xl p-3.5 shadow-xs flex items-center gap-3 text-left transition-all cursor-pointer',
+				selectedDealStatus === 'open'
+					? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-500/5'
+					: 'border-border hover:border-amber-500/40'
+			].join(' ')}
+		>
+			<div class="p-2 bg-amber-500/10 text-amber-600 rounded-xl shrink-0">
+				<Clock class="h-4.5 w-4.5" />
+			</div>
+			<div class="min-w-0">
+				<p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Open Deals</p>
+				<p class="text-base font-bold font-mono text-amber-600">
+					{allSummary?.totalOpenDeals ?? 0}
+				</p>
+			</div>
+		</button>
+
+		<button
+			type="button"
+			onclick={() => handleDealStatusSelect('closed')}
+			class={[
+				'bg-card border rounded-2xl p-3.5 shadow-xs flex items-center gap-3 text-left transition-all cursor-pointer',
+				selectedDealStatus === 'closed'
+					? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-500/5'
+					: 'border-border hover:border-emerald-500/40'
+			].join(' ')}
+		>
+			<div class="p-2 bg-emerald-500/10 text-emerald-600 rounded-xl shrink-0">
+				<CheckCircle2 class="h-4.5 w-4.5" />
+			</div>
+			<div class="min-w-0">
+				<p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Closed Deals</p>
+				<p class="text-base font-bold font-mono text-emerald-600">
+					{allSummary?.totalClosedDeals ?? 0}
+				</p>
+			</div>
+		</button>
+
+		<button
+			type="button"
+			onclick={() => handleDealStatusSelect('cancelled')}
+			class={[
+				'bg-card border rounded-2xl p-3.5 shadow-xs flex items-center gap-3 text-left transition-all cursor-pointer',
+				selectedDealStatus === 'cancelled'
+					? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5'
+					: 'border-border hover:border-rose-500/40'
+			].join(' ')}
+		>
+			<div class="p-2 bg-rose-500/10 text-rose-600 rounded-xl shrink-0">
+				<Ban class="h-4.5 w-4.5" />
+			</div>
+			<div class="min-w-0">
+				<p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Deal Cancelled</p>
+				<p class="text-base font-bold font-mono text-rose-600">
+					{allSummary?.totalCancelledDeals ?? 0}
+				</p>
+			</div>
+		</button>
+	</div>
+
 	<!-- Service Type Quick Filter Pills (Single Non-wrapping Row) -->
 	<div class="flex items-center gap-2 overflow-x-auto pb-1 flex-nowrap scrollbar-thin print:hidden">
 		{#each serviceFilters as svc}
 			{@const isSelected = selectedService === svc.id}
 			{@const SvcIcon = svc.icon}
-			{@const count = svc.id === 'all'
-				? summary?.totalOpenDeals ?? 0
-				: (summary?.serviceBreakdown?.[svc.label] ??
-				   summary?.serviceBreakdown?.[svc.id.charAt(0).toUpperCase() + svc.id.slice(1)] ??
-				   summary?.serviceBreakdown?.[svc.id.toUpperCase()] ?? 
-				   (svc.id === 'flight' ? summary?.serviceBreakdown?.['Flight'] ?? 0 :
-				    svc.id === 'hotel' ? summary?.serviceBreakdown?.['Hotel'] ?? 0 :
-				    svc.id === 'visa' ? summary?.serviceBreakdown?.['Visa'] ?? 0 :
-				    svc.id === 'holiday' ? summary?.serviceBreakdown?.['Holiday'] ?? 0 :
-				    svc.id === 'vfs' ? summary?.serviceBreakdown?.['VFS'] ?? 0 :
-				    svc.id === 'transport' ? summary?.serviceBreakdown?.['Transport'] ?? 0 :
-				    svc.id === 'other' ? summary?.serviceBreakdown?.['Other'] ?? 0 : 0))}
+			{@const count = getServiceCount(svc.id, svc.label)}
 			<button
 				type="button"
 				class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer {isSelected
@@ -374,6 +558,18 @@
 				/>
 			</div>
 
+			<!-- Deal Status Dropdown -->
+			<select
+				bind:value={selectedDealStatus}
+				onchange={() => { currentPage = 1; refreshAll(); }}
+				class="text-xs p-2 border border-border rounded-xl bg-background text-foreground w-full md:w-44 focus:outline-none"
+			>
+				<option value="all">All Deal Statuses</option>
+				<option value="open">Open Deal</option>
+				<option value="closed">Closed Deal</option>
+				<option value="cancelled">Deal Cancelled</option>
+			</select>
+
 			<!-- Service Filter Dropdown -->
 			<select
 				bind:value={selectedService}
@@ -393,7 +589,7 @@
 			<!-- Salesman Filter Dropdown -->
 			<select
 				bind:value={selectedSalesman}
-				onchange={() => { currentPage = 1; fetchBookings(); }}
+				onchange={() => { currentPage = 1; refreshAll(); }}
 				class="text-xs p-2 border border-border rounded-xl bg-background text-foreground w-full md:w-44 focus:outline-none"
 			>
 				<option value="">All Salesmen</option>
@@ -440,7 +636,7 @@
 					id="created-from"
 					type="date"
 					bind:value={startDate}
-					onchange={() => { currentPage = 1; fetchBookings(); }}
+					onchange={() => { currentPage = 1; refreshAll(); }}
 					class="w-full p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
 				/>
 			</div>
@@ -450,7 +646,7 @@
 					id="created-to"
 					type="date"
 					bind:value={endDate}
-					onchange={() => { currentPage = 1; fetchBookings(); }}
+					onchange={() => { currentPage = 1; refreshAll(); }}
 					class="w-full p-2 border border-border rounded-xl bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
 				/>
 			</div>
@@ -458,7 +654,7 @@
 				<Button
 					variant="outline"
 					class="w-full h-9 rounded-xl text-xs font-semibold"
-					onclick={() => { startDate = ''; endDate = ''; currentPage = 1; fetchBookings(); }}
+					onclick={() => { startDate = ''; endDate = ''; currentPage = 1; refreshAll(); }}
 				>
 					Clear Dates
 				</Button>
@@ -473,7 +669,7 @@
 		</div>
 	{:else if dataList && dataList.items && dataList.items.length > 0}
 		<div class="bg-card border border-border rounded-2xl overflow-x-auto shadow-xs print:border-none print:shadow-none max-w-full">
-			<table class="w-full min-w-[800px] text-left border-collapse text-xs">
+			<table class="w-full min-w-[850px] text-left border-collapse text-xs">
 				<thead>
 					<tr class="bg-muted/30 border-b border-border text-muted-foreground font-semibold print:bg-transparent">
 						{#if columns.id?.visible}
@@ -523,6 +719,14 @@
 							<th class="p-4 cursor-pointer hover:text-foreground select-none" onclick={() => handleSort('payableAmount')}>
 								Payable Sale
 								{#if sortBy === 'payableAmount'}
+									{sortDesc ? '↓' : '↑'}
+								{/if}
+							</th>
+						{/if}
+						{#if columns.processingStatus?.visible}
+							<th class="p-4 cursor-pointer hover:text-foreground select-none" onclick={() => handleSort('processingStatus')}>
+								Process Status
+								{#if sortBy === 'processingStatus'}
 									{sortDesc ? '↓' : '↑'}
 								{/if}
 							</th>
@@ -616,11 +820,20 @@
 								</td>
 							{/if}
 
+							<!-- Process Status -->
+							{#if columns.processingStatus?.visible}
+								<td class="p-4">
+									<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-muted/60 text-foreground border border-border">
+										{formatProcessStatus(row.processingStatus)}
+									</span>
+								</td>
+							{/if}
+
 							<!-- Deal Status -->
 							{#if columns.isDealClosed?.visible}
 								<td class="p-4">
-									<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-										Open Deal
+									<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold {getDealStatusBadgeClass(row)}">
+										{getDealStatusLabel(row)}
 									</span>
 								</td>
 							{/if}
@@ -707,7 +920,7 @@
 		</div>
 	{:else}
 		<div class="bg-card border border-border rounded-2xl p-8 text-center text-muted-foreground text-xs">
-			No open deals match your search criteria.
+			No bookings match your search criteria.
 		</div>
 	{/if}
 </div>

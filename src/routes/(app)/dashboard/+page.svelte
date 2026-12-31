@@ -211,11 +211,11 @@
 			<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
 				<!-- Open Deals Card -->
 				<div
-					onclick={() => goto('/sales/open-deals')}
+					onclick={() => goto('/sales/open-deals?dealStatus=open')}
 					class="bg-card border border-border hover:border-amber-500/50 rounded-xl p-3.5 shadow-xs flex items-center justify-between cursor-pointer transition-all hover:shadow-md group"
 					role="button"
 					tabindex="0"
-					onkeydown={(e) => e.key === 'Enter' && goto('/sales/open-deals')}
+					onkeydown={(e) => e.key === 'Enter' && goto('/sales/open-deals?dealStatus=open')}
 				>
 					<div class="flex items-center gap-3 min-w-0">
 						<div class="p-2 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg group-hover:scale-105 transition-transform shrink-0">

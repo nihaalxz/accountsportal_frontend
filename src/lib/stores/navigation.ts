@@ -62,7 +62,7 @@ export const navigationItems: NavigationItem[] = [
 		mobilePrimary: false,
 		children: [
 			{ label: 'Overview Dashboard', route: '/sales/dashboard' },
-			{ label: 'Open Deals', route: '/sales/open-deals' },
+			{ label: 'All Bookings', route: '/sales/open-deals' },
 			{ label: 'Flights Bookings', route: '/sales/bookings/flights' },
 			{ label: 'Hotels Bookings', route: '/sales/bookings/hotels' },
 			{ label: 'Visa Bookings', route: '/sales/bookings/visa' },
