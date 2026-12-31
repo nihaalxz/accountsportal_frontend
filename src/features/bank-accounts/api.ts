@@ -4,6 +4,7 @@
  */
 
 import { apiFetch } from '$lib/api/api-client';
+import type { TreasuryStatementResponse } from '$features/financial-transactions/types';
 import type {
 	BankResponse,
 	CreateBankRequest,
@@ -19,6 +20,17 @@ import type {
  */
 export async function getBanks(signal?: AbortSignal): Promise<BankResponse[]> {
 	return apiFetch<BankResponse[]>('/api/bank', { signal });
+}
+
+/**
+ * Fetches complete, unpaginated, server-reconciled bank statement.
+ * GET /api/bank/{id}/statement (RequireAccountant)
+ */
+export async function getBankStatement(
+	id: number,
+	signal?: AbortSignal
+): Promise<TreasuryStatementResponse> {
+	return apiFetch<TreasuryStatementResponse>(`/api/bank/${id}/statement`, { signal });
 }
 
 /**

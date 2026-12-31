@@ -3,10 +3,9 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { hasRole } from '$lib/stores/auth';
-	import { getBanks, toggleBankStatus } from '$features/bank-accounts/api';
+	import { getBanks, getBankStatement, toggleBankStatus } from '$features/bank-accounts/api';
 	import type { BankResponse } from '$features/bank-accounts/types';
-	import { getTransactions } from '$features/financial-transactions/api';
-	import type { TransactionResponse } from '$features/financial-transactions/types';
+	import type { TreasuryStatementResponse, TreasuryStatementRow } from '$features/financial-transactions/types';
 	import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
 	import FormattedNarrative from '$lib/components/financial/FormattedNarrative.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
@@ -43,7 +42,7 @@
 	let loading = $state(true);
 	let errorMsg = $state<string | null>(null);
 	let correlationId = $state('');
-	let transactions = $state<TransactionResponse[]>([]);
+	let statement = $state<TreasuryStatementResponse | null>(null);
 	let loadingTransactions = $state(false);
 
 	// Date filtering & Search state (defaults to 'today' in Bahrain timezone)
@@ -67,11 +66,13 @@
 		activePreset = 'all';
 	}
 
-	const filteredTransactions = $derived.by(() => {
-		let list = transactions;
+	const statementEntries = $derived(statement?.rows ?? []);
+
+	const filteredEntries = $derived.by(() => {
+		let list: TreasuryStatementRow[] = statementEntries;
 		if (startDate || endDate) {
-			list = list.filter((t) => {
-				const parsed = parseDate(t.createdAt);
+			list = list.filter((row) => {
+				const parsed = parseDate(row.transaction.createdAt);
 				if (!parsed) return false;
 				const txDate = getBahrainDateString(parsed);
 				if (startDate && txDate < startDate) return false;
@@ -81,13 +82,12 @@
 		}
 		if (searchQuery.trim()) {
 			const q = searchQuery.trim().toLowerCase();
-			list = list.filter(
-				(t) =>
-					(t.documentNumber && t.documentNumber.toLowerCase().includes(q)) ||
-					(t.displayNarrative && t.displayNarrative.toLowerCase().includes(q)) ||
-					(t.displayDescription && t.displayDescription.toLowerCase().includes(q)) ||
-					(t.description && t.description.toLowerCase().includes(q)) ||
-					(t.referenceId && String(t.referenceId).toLowerCase().includes(q))
+			list = list.filter(({ transaction: t }) =>
+				(t.documentNumber && t.documentNumber.toLowerCase().includes(q)) ||
+				(t.displayNarrative && t.displayNarrative.toLowerCase().includes(q)) ||
+				(t.displayDescription && t.displayDescription.toLowerCase().includes(q)) ||
+				(t.description && t.description.toLowerCase().includes(q)) ||
+				(t.referenceId && String(t.referenceId).toLowerCase().includes(q))
 			);
 		}
 		return list;
@@ -96,18 +96,13 @@
 	const statementRows = $derived.by(() => {
 		const currentBank = bank;
 		if (!currentBank) return [];
-		let bal = currentBank.balance;
-		const mapped = transactions.map((t) => {
-			const isDebit = t.destinationBankId === currentBank.id;
-			const debit = isDebit ? t.amount : 0;
-			const credit = !isDebit ? t.amount : 0;
-			bal += debit - credit;
-			const txType = resolveStatementTransactionType(t, true, currentBank.id);
-			return { t, debit, credit, bal, txType };
-		});
-
-		const filteredIds = new Set(filteredTransactions.map((x) => x.id));
-		return mapped.filter((row) => filteredIds.has(row.t.id));
+		return filteredEntries.map((row) => ({
+			t: row.transaction,
+			debit: row.debit,
+			credit: row.credit,
+			bal: row.runningBalance,
+			txType: resolveStatementTransactionType(row.transaction, true, currentBank.id)
+		}));
 	});
 
 	const filterSummary = $derived.by(() => {
@@ -158,11 +153,7 @@
 		if (!bank) return;
 		loadingTransactions = true;
 		try {
-			const res = await getTransactions({ bankId: bank.id, pageSize: 1000 });
-			// Filter to approved transactions and sort by date ascending for correct running balances
-			transactions = res
-				.filter((t) => t.status.toLowerCase() === 'approved')
-				.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+			statement = await getBankStatement(bank.id);
 		} catch (err: any) {
 			addToast(err.message || 'Failed to load bank transaction history.', 'error');
 		} finally {
@@ -501,7 +492,7 @@
 						class="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-border/40 text-muted-foreground"
 					>
 						<div>
-							Showing <strong>{filterSummary.count}</strong> of {transactions.length} entries
+							Showing <strong>{filterSummary.count}</strong> of {statementEntries.length} entries
 							{#if startDate || endDate}
 								<span>({startDate || 'Start'} &rarr; {endDate || 'Present'})</span>
 							{/if}

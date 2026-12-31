@@ -125,3 +125,27 @@ export interface TransactionListQuery {
 	page?: number;
 	pageSize?: number;
 }
+
+export interface TreasuryStatementRow {
+	transaction: TransactionResponse;
+	debit: number;
+	credit: number;
+	runningBalance: number;
+}
+
+export interface TreasuryStatementResponse {
+	entityId: number;
+	entityKind: string;
+	entityName: string;
+	recordedOpeningBalance: number;
+	effectiveOpeningBalance: number;
+	totalDebits: number;
+	totalCredits: number;
+	netChange: number;
+	closingBalance: number;
+	currentBalance: number;
+	balanceDiscrepancy: number;
+	isReconciled: boolean;
+	totalApprovedTransactions: number;
+	rows: TreasuryStatementRow[];
+}

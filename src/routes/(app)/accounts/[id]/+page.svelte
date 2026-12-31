@@ -5,12 +5,12 @@
 	import { hasRole } from '$lib/stores/auth';
 	import {
 		getAccounts,
+		getAccountStatement,
 		toggleAccountStatus,
 		correctAccountBalance
 	} from '$features/cash-accounts/api';
 	import type { AccountResponse } from '$features/cash-accounts/types';
-	import { getTransactions } from '$features/financial-transactions/api';
-	import type { TransactionResponse } from '$features/financial-transactions/types';
+	import type { TreasuryStatementResponse, TreasuryStatementRow } from '$features/financial-transactions/types';
 	import { ACCOUNT_TYPE_LABELS, LEDGER_TYPE_LABELS } from '$lib/types/financial';
 	import { createIdempotentOperation } from '$lib/utils/idempotency';
 	import { previewDocument } from '$lib/utils/preview-document';
@@ -55,7 +55,7 @@
 
 	// States
 	let account = $state<AccountResponse | null>(null);
-	let transactions = $state<TransactionResponse[]>([]);
+	let statement = $state<TreasuryStatementResponse | null>(null);
 	let loadingAccount = $state(true);
 	let loadingReport = $state(false);
 	let errorMsg = $state<string | null>(null);
@@ -82,11 +82,13 @@
 		activePreset = 'all';
 	}
 
-	const filteredTransactions = $derived.by(() => {
-		let list = transactions;
+	const statementEntries = $derived(statement?.rows ?? []);
+
+	const filteredEntries = $derived.by(() => {
+		let list: TreasuryStatementRow[] = statementEntries;
 		if (startDate || endDate) {
-			list = list.filter((t) => {
-				const parsed = parseDate(t.createdAt);
+			list = list.filter((row) => {
+				const parsed = parseDate(row.transaction.createdAt);
 				if (!parsed) return false;
 				const txDate = getBahrainDateString(parsed);
 				if (startDate && txDate < startDate) return false;
@@ -96,34 +98,28 @@
 		}
 		if (searchQuery.trim()) {
 			const q = searchQuery.trim().toLowerCase();
-			list = list.filter(
-				(t) =>
-					(t.documentNumber && t.documentNumber.toLowerCase().includes(q)) ||
-					(t.displayNarrative && t.displayNarrative.toLowerCase().includes(q)) ||
-					(t.displayDescription && t.displayDescription.toLowerCase().includes(q)) ||
-					(t.description && t.description.toLowerCase().includes(q)) ||
-					(t.referenceId && String(t.referenceId).toLowerCase().includes(q))
+			list = list.filter(({ transaction: t }) =>
+				(t.documentNumber && t.documentNumber.toLowerCase().includes(q)) ||
+				(t.displayNarrative && t.displayNarrative.toLowerCase().includes(q)) ||
+				(t.displayDescription && t.displayDescription.toLowerCase().includes(q)) ||
+				(t.description && t.description.toLowerCase().includes(q)) ||
+				(t.referenceId && String(t.referenceId).toLowerCase().includes(q))
 			);
 		}
 		return list;
 	});
 
-	// Helper to calculate ledger rows dynamically based on the filtered transactions
+	// Helper to map server-reconciled ledger rows cleanly for current filters
 	const statementRows = $derived.by(() => {
 		const currentAccount = account;
 		if (!currentAccount) return [];
-		let bal = currentAccount.balance;
-		const mapped = transactions.map((t) => {
-			const isDebit = t.destinationAccountId === currentAccount.id;
-			const debit = isDebit ? t.amount : 0;
-			const credit = !isDebit ? t.amount : 0;
-			bal += debit - credit;
-			const txType = resolveStatementTransactionType(t, false, currentAccount.id);
-			return { t, debit, credit, bal, txType };
-		});
-
-		const filteredIds = new Set(filteredTransactions.map((x) => x.id));
-		return mapped.filter((row) => filteredIds.has(row.t.id));
+		return filteredEntries.map((row) => ({
+			t: row.transaction,
+			debit: row.debit,
+			credit: row.credit,
+			bal: row.runningBalance,
+			txType: resolveStatementTransactionType(row.transaction, false, currentAccount.id)
+		}));
 	});
 
 	const filterSummary = $derived.by(() => {
@@ -192,10 +188,7 @@
 			}
 			abortController = new AbortController();
 
-			const res = await getTransactions({ accountId: account.id, pageSize: 1000 }, abortController.signal);
-			transactions = res
-				.filter(t => t.status.toLowerCase() === 'approved')
-				.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+			statement = await getAccountStatement(account.id, abortController.signal);
 		} catch (err: any) {
 			if (err.name === 'AbortError') return;
 			addToast(
@@ -613,7 +606,7 @@
 						class="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-border/40 text-muted-foreground"
 					>
 						<div>
-							Showing <strong>{filterSummary.count}</strong> of {transactions.length} entries
+							Showing <strong>{filterSummary.count}</strong> of {statementEntries.length} entries
 							{#if startDate || endDate}
 								<span>({startDate || 'Start'} &rarr; {endDate || 'Present'})</span>
 							{/if}

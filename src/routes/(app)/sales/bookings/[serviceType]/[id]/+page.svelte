@@ -446,14 +446,15 @@
 				return true;
 			}
 		}
+		const proc = (sd?.processingStatus || (detail as any)?.processingStatus || '').toLowerCase().trim().replace(/_/g, ' ');
+		if (proc === 'deal cancelled') return true;
 		if (sd?.isDealClosed === true || sd?.is_deal_closed === true || (detail as any)?.isDealClosed === true || (detail as any)?.is_deal_closed === true) {
 			return true;
 		}
 		if (sd?.isDealClosed === false || sd?.is_deal_closed === false || (detail as any)?.isDealClosed === false || (detail as any)?.is_deal_closed === false) {
 			return false;
 		}
-		const proc = (sd?.processingStatus || (detail as any)?.processingStatus || '').toLowerCase().trim();
-		if (proc === 'deal_closed' || proc === 'locked') return true;
+		if (proc === 'deal closed' || proc === 'locked') return true;
 		if (proc === 'unlocked' || proc === 'open') return false;
 
 		const ord = (sd?.orderStatus || (detail as any)?.orderStatus || '').toLowerCase().trim();
@@ -1815,7 +1816,7 @@
 		{/if}
 
 		<!-- Deal Closed Notice Banner -->
-		{#if isDealClosed}
+		{#if isDealClosed && !isDealCancelledBooking}
 			<div class="bg-emerald-500/10 border-2 border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
 				<div class="flex items-center gap-3">
 					<div class="p-2.5 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 rounded-xl shrink-0">
@@ -2525,7 +2526,7 @@
 							<CheckCircle2 class="h-4 w-4 text-emerald-400" /> Mark as Deal Closed
 						</Button>
 					{:else}
-						{#if hasRole('master_accountant')}
+						{#if hasRole('master_accountant') && !isDealCancelledBooking}
 							<Button
 								onclick={() => (showUnlockModal = true)}
 								disabled={actionLoading || completionLoading}
@@ -2536,7 +2537,7 @@
 							</Button>
 						{:else}
 							<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 sm:ml-auto">
-								<CheckCircle2 class="h-4 w-4 text-emerald-600" /> Deal Closed (Locked)
+								<CheckCircle2 class="h-4 w-4 text-emerald-600" /> {isDealCancelledBooking ? 'Deal Cancelled (Closed)' : 'Deal Closed (Locked)'}
 							</span>
 						{/if}
 					{/if}
@@ -2548,7 +2549,7 @@
 						<AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
 						<div>
 							<strong class="font-bold">Deal Closed & Finalized:</strong> This deal is marked as closed. All supplier payouts, purchase returns, and customer refunds are locked.
-							{#if hasRole('master_accountant')}
+							{#if hasRole('master_accountant') && !isDealCancelledBooking}
 								<span class="block mt-0.5 text-amber-800 font-medium">As a Master Accountant, you have privilege to unlock this deal using the "Unlock Deal" button above.</span>
 							{/if}
 						</div>
