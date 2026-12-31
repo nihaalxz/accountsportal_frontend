@@ -31,7 +31,8 @@
 		Plus,
 		Coins,
 		Clock,
-		CheckCircle2
+		CheckCircle2,
+		TrendingUp
 	} from 'lucide-svelte';
 
 	// URL query params
@@ -219,10 +220,30 @@
 				// Retain current selectedAccount if profile endpoint fails
 			}
 
-			// 2. Fetch statement entries
-			const res = await apiFetch<any>(`api/sales-entries/customer-ledger?headId=${accId}&type=${accType}&pageSize=1000`);
-			if (res && res.items) {
-				const allItems: any[] = res.items.slice().sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+			// 2. Fetch all statement entries (paginate cleanly so heads > 1,000 rows never truncate)
+			const ledgerPageSize = 1000;
+			let ledgerPage = 1;
+			let collectedItems: any[] = [];
+			let totalLedgerCount = 0;
+
+			while (true) {
+				const res = await apiFetch<any>(
+					`api/sales-entries/customer-ledger?headId=${accId}&type=${accType}&page=${ledgerPage}&pageSize=${ledgerPageSize}`
+				);
+				const pageItems = Array.isArray(res?.items) ? res.items : [];
+				if (ledgerPage === 1) {
+					totalLedgerCount = Number(res?.totalCount ?? pageItems.length);
+				}
+				collectedItems = collectedItems.concat(pageItems);
+
+				if (pageItems.length === 0 || collectedItems.length >= totalLedgerCount || pageItems.length < ledgerPageSize) {
+					break;
+				}
+				ledgerPage += 1;
+			}
+
+			if (collectedItems.length > 0) {
+				const allItems: any[] = collectedItems.slice().sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
 				// Calculate opening balance prior to startDate using wallet convention (Credit increases, Debit decreases)
 				let opBal = 0;
@@ -536,6 +557,7 @@
 	let totalSupplierCostPaid = $derived(() =>
 		ledgerEntries.reduce((sum, e) => sum + (Number(e.approvedSupplierCost) || 0), 0)
 	);
+	let depositsLessSupplierCost = $derived(() => totalCredits() - totalSupplierCostPaid());
 	let netOutstanding = $derived(() => totalCredits() - totalDebits());
 
 	// Date preset handler
@@ -1202,7 +1224,7 @@
 			</div>
 
 			<!-- Operational & Cost KPIs (Frontend Only) -->
-			<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 font-sans print:hidden">
+			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-sans print:hidden">
 				<!-- Approved Supplier Cost Paid -->
 				<div class="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center gap-3 hover:border-amber-500/30 transition-all">
 					<div class="p-2.5 bg-amber-500/10 text-amber-600 rounded-xl">
@@ -1214,6 +1236,20 @@
 							{totalSupplierCostPaid().toFixed(3)} BHD
 						</h3>
 						<p class="text-[10px] text-muted-foreground">Approved supplier payouts</p>
+					</div>
+				</div>
+
+				<!-- Deposits Minus Supplier Cost -->
+				<div class="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center gap-3 hover:border-emerald-500/30 transition-all">
+					<div class={`p-2.5 rounded-xl ${depositsLessSupplierCost() >= 0 ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+						<TrendingUp class="h-5 w-5" />
+					</div>
+					<div>
+						<p class="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Deposits - Supplier Cost</p>
+						<h3 class={`text-base font-bold font-mono ${depositsLessSupplierCost() >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+							{depositsLessSupplierCost() > 0 ? `+${depositsLessSupplierCost().toFixed(3)}` : depositsLessSupplierCost() < 0 ? depositsLessSupplierCost().toFixed(3) : '0.000'} BHD
+						</h3>
+						<p class="text-[10px] text-muted-foreground">Deposited minus supplier cost</p>
 					</div>
 				</div>
 
