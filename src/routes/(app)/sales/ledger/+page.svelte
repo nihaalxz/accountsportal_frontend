@@ -1344,7 +1344,7 @@
 									<th class="p-4 w-32">Payment Method</th>
 									<th class="p-4 w-36">Process Status</th>
 									<th class="p-4 w-28">Deal Status</th>
-									<th class="p-4 text-right w-32 text-amber-600">Supplier Cost</th>
+									<th class="p-4 text-right w-32 text-amber-600 print:hidden">Supplier Cost</th>
 									<th class="p-4 text-right w-28 text-red-600">Debit (-)</th>
 									<th class="p-4 text-right w-28 text-emerald-600">Credit (+)</th>
 									<th class="p-4 text-right w-32 text-foreground font-bold">Running Bal</th>
@@ -1359,7 +1359,7 @@
 									<td class="p-4 font-sans text-foreground font-medium" colspan="2">OPENING BALANCE - Balance Brought Forward</td>
 									<td class="p-4"></td>
 									<td class="p-4"></td>
-									<td class="p-4"></td>
+									<td class="p-4 print:hidden"></td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class={`p-4 text-right font-mono font-bold ${openingBalance > 0 ? 'text-emerald-600' : openingBalance < 0 ? 'text-red-600' : 'text-foreground'}`}>
@@ -1424,7 +1424,7 @@
 												<span class="text-muted-foreground/35 font-normal">—</span>
 											{/if}
 										</td>
-										<td class="p-4 text-right font-bold">
+										<td class="p-4 text-right font-bold print:hidden">
 											{#if row.approvedSupplierCost !== null && row.approvedSupplierCost !== undefined}
 												{#if Number(row.approvedSupplierCost) > 0}
 													<span class="text-amber-600 dark:text-amber-400">
@@ -1480,7 +1480,7 @@
 									<td class="p-4 font-sans" colspan="2">Total Movements & Closing Balance</td>
 									<td class="p-4"></td>
 									<td class="p-4"></td>
-									<td class="p-4 text-right text-amber-600">{totalSupplierCostPaid().toFixed(3)}</td>
+									<td class="p-4 text-right text-amber-600 print:hidden">{totalSupplierCostPaid().toFixed(3)}</td>
 									<td class="p-4 text-right text-red-600">{totalDebits().toFixed(3)}</td>
 									<td class="p-4 text-right text-emerald-600">+{totalCredits().toFixed(3)}</td>
 									<td class={`p-4 text-right font-mono font-bold ${closingBalance() > 0 ? 'text-emerald-600' : closingBalance() < 0 ? 'text-red-600' : 'text-foreground'}`}>
