@@ -570,8 +570,19 @@
 
 	function exportToCSV() {
 		if (!selectedAccount) return;
-		const headers = ['Date', 'Type', 'Reference', 'Debit', 'Credit', 'Balance'];
+		const headers = [
+			'Date',
+			'Type',
+			'Reference',
+			'Process Status',
+			'Deal Status',
+			'Supplier Cost',
+			'Debit',
+			'Credit',
+			'Balance'
+		];
 		const rows: any[][] = [];
+		const entries = filteredLedgerEntries();
 
 		// Opening row
 		rows.push([
@@ -580,15 +591,29 @@
 			'OPENING BALANCE - Balance Brought Forward',
 			'-',
 			'-',
+			'-',
+			'-',
+			'-',
 			openingBalance > 0 ? `+${openingBalance.toFixed(3)}` : openingBalance.toFixed(3)
 		]);
 
 		// Chronological entries
-		for (const row of ledgerEntries) {
+		for (const row of entries) {
+			const processLabel = getProcessingStatusBadge(row.processingStatus)?.label ?? '';
+			const dealLabel =
+				row.isDealClosed === true ? 'Closed Deal' : row.isDealClosed === false ? 'Open Deal' : '';
+			const supplierCost =
+				row.approvedSupplierCost !== null && row.approvedSupplierCost !== undefined
+					? Number(row.approvedSupplierCost).toFixed(3)
+					: '';
+
 			rows.push([
 				row.createdAt ? formatDateOnly(row.createdAt) : '',
 				row.type || '',
 				row.description || '',
+				processLabel,
+				dealLabel,
+				supplierCost,
 				row.debit > 0 ? Number(row.debit).toFixed(3) : '-',
 				row.credit > 0 ? Number(row.credit).toFixed(3) : '-',
 				row.runningBalance > 0 ? `+${Number(row.runningBalance).toFixed(3)}` : Number(row.runningBalance).toFixed(3)
@@ -600,8 +625,11 @@
 			endDate || 'Current',
 			'TOTALS',
 			'Statement Closing Balance',
-			totalDebits().toFixed(3),
-			totalCredits().toFixed(3),
+			'-',
+			'-',
+			filteredSupplierCostTotal().toFixed(3),
+			filteredDebitsTotal().toFixed(3),
+			filteredCreditsTotal().toFixed(3),
 			closingBalance() > 0 ? `+${closingBalance().toFixed(3)}` : closingBalance().toFixed(3)
 		]);
 
@@ -613,7 +641,17 @@
 
 	function handlePrint() {
 		if (!selectedAccount) return;
-		previewDocument('report', 'sales-ledger', { headId: selectedAccount.id, type: selectedAccount.type, startDate, endDate });
+		const params: Record<string, any> = {
+			headId: selectedAccount.id,
+			type: selectedAccount.type,
+			startDate,
+			endDate
+		};
+		if (selectedServiceType !== 'all') params.serviceType = selectedServiceType;
+		if (selectedProcessingStatus !== 'all') params.processingStatus = selectedProcessingStatus;
+		if (selectedDealStatus !== 'all') params.dealStatus = selectedDealStatus;
+		if (searchFilter.trim()) params.search = searchFilter.trim();
+		previewDocument('report', 'sales-ledger', params);
 		toast.info('Generating print document...');
 	}
 
@@ -1304,9 +1342,9 @@
 									<th class="p-4 w-28">Type</th>
 									<th class="p-4">Reference Narration</th>
 									<th class="p-4 w-32">Payment Method</th>
-									<th class="p-4 w-36 print:hidden">Process Status</th>
-									<th class="p-4 w-28 print:hidden">Deal Status</th>
-									<th class="p-4 text-right w-32 text-amber-600 print:hidden">Supplier Cost</th>
+									<th class="p-4 w-36">Process Status</th>
+									<th class="p-4 w-28">Deal Status</th>
+									<th class="p-4 text-right w-32 text-amber-600">Supplier Cost</th>
 									<th class="p-4 text-right w-28 text-red-600">Debit (-)</th>
 									<th class="p-4 text-right w-28 text-emerald-600">Credit (+)</th>
 									<th class="p-4 text-right w-32 text-foreground font-bold">Running Bal</th>
@@ -1319,9 +1357,9 @@
 									<td class="p-4 text-muted-foreground font-sans">{startDate ? formatDateOnly(startDate) : '-'}</td>
 									<td class="p-4"><span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded-md bg-muted border border-border text-muted-foreground">OPENING</span></td>
 									<td class="p-4 font-sans text-foreground font-medium" colspan="2">OPENING BALANCE - Balance Brought Forward</td>
-									<td class="p-4 print:hidden"></td>
-									<td class="p-4 print:hidden"></td>
-									<td class="p-4 print:hidden"></td>
+									<td class="p-4"></td>
+									<td class="p-4"></td>
+									<td class="p-4"></td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class="p-4 text-right text-muted-foreground font-sans">-</td>
 									<td class={`p-4 text-right font-mono font-bold ${openingBalance > 0 ? 'text-emerald-600' : openingBalance < 0 ? 'text-red-600' : 'text-foreground'}`}>
@@ -1364,7 +1402,7 @@
 												<span class="text-muted-foreground/35 font-normal">—</span>
 											{/if}
 										</td>
-										<td class="p-4 font-sans print:hidden">
+										<td class="p-4 font-sans">
 											{#if statusBadge}
 												<span class={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${statusBadge.className}`}>
 													{statusBadge.label}
@@ -1373,7 +1411,7 @@
 												<span class="text-muted-foreground/35 font-normal">—</span>
 											{/if}
 										</td>
-										<td class="p-4 font-sans print:hidden">
+										<td class="p-4 font-sans">
 											{#if row.isDealClosed === true}
 												<span class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 whitespace-nowrap dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
 													Closed Deal
@@ -1386,7 +1424,7 @@
 												<span class="text-muted-foreground/35 font-normal">—</span>
 											{/if}
 										</td>
-										<td class="p-4 text-right font-bold print:hidden">
+										<td class="p-4 text-right font-bold">
 											{#if row.approvedSupplierCost !== null && row.approvedSupplierCost !== undefined}
 												{#if Number(row.approvedSupplierCost) > 0}
 													<span class="text-amber-600 dark:text-amber-400">
@@ -1440,9 +1478,9 @@
 									<td class="p-4 font-sans">TOTALS</td>
 									<td class="p-4 font-sans">{ledgerEntries.length} Entries</td>
 									<td class="p-4 font-sans" colspan="2">Total Movements & Closing Balance</td>
-									<td class="p-4 print:hidden"></td>
-									<td class="p-4 print:hidden"></td>
-									<td class="p-4 text-right text-amber-600 print:hidden">{totalSupplierCostPaid().toFixed(3)}</td>
+									<td class="p-4"></td>
+									<td class="p-4"></td>
+									<td class="p-4 text-right text-amber-600">{totalSupplierCostPaid().toFixed(3)}</td>
 									<td class="p-4 text-right text-red-600">{totalDebits().toFixed(3)}</td>
 									<td class="p-4 text-right text-emerald-600">+{totalCredits().toFixed(3)}</td>
 									<td class={`p-4 text-right font-mono font-bold ${closingBalance() > 0 ? 'text-emerald-600' : closingBalance() < 0 ? 'text-red-600' : 'text-foreground'}`}>
