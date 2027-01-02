@@ -1,6 +1,6 @@
 import { apiFetch } from '$lib/api/api-client';
 
-export type DealCancelServiceType = 'Flight' | 'Hotel' | 'Holiday' | 'VFS' | 'Transport' | 'Other';
+export type DealCancelServiceType = 'Visa' | 'Flight' | 'Hotel' | 'Holiday' | 'VFS' | 'Transport' | 'Other';
 
 export interface DealCancellationRequestItem {
 	id: number;
@@ -25,6 +25,8 @@ export interface DealCancellationRequestItem {
 	reviewedByName: string | null;
 	reviewedAt: string | null;
 	reviewNote: string | null;
+	isReadOnly?: boolean;
+	sourcePortal?: string | null;
 }
 
 export interface DealCancellationSummaryCounts {
@@ -96,6 +98,10 @@ export function isDealCancelSupportedService(serviceType: string | null | undefi
 }
 
 export function toSalesBookingRouteSegment(serviceType: string | null | undefined): string {
+	const rawClean = (serviceType ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+	if (rawClean === 'visa' || rawClean === 'visas' || rawClean === 'visa_application' || rawClean === 'visa_applications') {
+		return 'visa';
+	}
 	switch (normalizeDealCancelServiceType(serviceType)) {
 		case 'Flight':
 			return 'flights';

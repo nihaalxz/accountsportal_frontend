@@ -82,6 +82,7 @@
 		toSalesBookingRouteSegment,
 		type DealCancellationRequestItem
 	} from '$features/deal-cancellations/api';
+	import { OPERATIONAL_PORTAL_API_URL } from '$lib/config';
 	import DealCancelReviewModal from '$features/deal-cancellations/components/DealCancelReviewModal.svelte';
 	import { fetchSupplierPaymentCancellations } from '$features/suppliers/api';
 	import type { SupplierPaymentCancellationRequestItem } from '$features/suppliers/types';
@@ -250,6 +251,16 @@
 			activeTab = tabFromUrl;
 		}
 	});
+
+	function getOperationsDealCancellationsUrl(): string {
+		if (typeof window !== 'undefined' && window.location.hostname.endsWith('texastravels.cloud')) {
+			return 'https://operations.texastravels.cloud/deal-cancellations';
+		}
+		if (OPERATIONAL_PORTAL_API_URL.includes('api-operations.')) {
+			return `${OPERATIONAL_PORTAL_API_URL.replace('api-operations.', 'operations.').replace(/\/$/, '')}/deal-cancellations`;
+		}
+		return 'http://localhost:5174/deal-cancellations';
+	}
 
 	function switchTab(tab: string) {
 		activeTab = tab;
@@ -1301,7 +1312,7 @@
 		const dir = order === 'oldest' ? 1 : -1;
 		const entries: UnifiedFeedEntry[] = [
 			...filteredDealCancellations.map((item) => ({
-				key: `deal_cancellation-${item.id}`,
+				key: `deal_cancellation-${item.sourcePortal || ((item.serviceType || '').toLowerCase() === 'visa' ? 'operations' : 'accounts')}-${item.id}`,
 				kind: 'deal_cancellation' as const,
 				item,
 				sortMs: getTimestampMs(getItemSortTimestamp('deal_cancellation', item, scope)),
@@ -2777,6 +2788,7 @@
 	{:else}
 		<div class="space-y-2.5">
 			{#snippet dealCancellationCard(dc: DealCancellationRequestItem)}
+						{@const isOpsVisa = Boolean(dc.isReadOnly) || (dc.serviceType || '').toLowerCase() === 'visa'}
 						<div class="bg-card border border-border hover:border-border/90 rounded-2xl px-4 py-3 shadow-xs transition-all space-y-2 relative overflow-hidden">
 							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-border/60">
 								<div class="flex items-center gap-2 flex-wrap">
@@ -2794,10 +2806,17 @@
 									</a>
 
 									{#if dc.status === 'Pending'}
-										<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
-											<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-											Pending Master Approval
-										</span>
+										{#if isOpsVisa}
+											<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+												<span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+												Operations Portal Approval (Read-Only)
+											</span>
+										{:else}
+											<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+												<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+												Pending Master Approval
+											</span>
+										{/if}
 									{:else}
 										<span class={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${getStatusBadgeClass(dc.status)}`}>
 											{dc.status}
@@ -2809,6 +2828,17 @@
 									<span>Requested by <strong class="text-foreground">{dc.requestedByName}</strong></span>
 									<span>·</span>
 									<span class="font-mono text-foreground">{formatDateTime(dc.requestedAt)}</span>
+									{#if dc.status !== 'Pending' && (dc.reviewedByName || dc.reviewedAt)}
+										<span>·</span>
+										<span>
+											{dc.status === 'Rejected' ? 'Rejected' : 'Approved'} by
+											<strong class="text-foreground">{dc.reviewedByName || (isOpsVisa ? 'Operations Admin' : 'Master Accountant')}</strong>
+										</span>
+										{#if dc.reviewedAt}
+											<span>·</span>
+											<span class="font-mono text-foreground">{formatDateTime(dc.reviewedAt)}</span>
+										{/if}
+									{/if}
 								</div>
 							</div>
 
@@ -2863,7 +2893,22 @@
 								</div>
 							{/if}
 
-							{#if dc.status === 'Pending' && hasRole('master_accountant')}
+							{#if dc.status === 'Pending' && isOpsVisa}
+								<div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
+									<span class="text-[11px] text-muted-foreground">
+										Visa deal cancellations are reviewed and approved in the Operations Portal.
+									</span>
+									<a
+										href={getOperationsDealCancellationsUrl()}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold border border-sky-300 text-sky-700 hover:bg-sky-50 dark:border-sky-700 dark:text-sky-300 dark:hover:bg-sky-950/30"
+									>
+										<ExternalLink class="h-3.5 w-3.5" />
+										Review in Operations Portal
+									</a>
+								</div>
+							{:else if dc.status === 'Pending' && hasRole('master_accountant')}
 								<div class="flex items-center justify-end gap-2 pt-1">
 									<Button
 										variant="outline"
@@ -4176,7 +4221,7 @@
 							</h2>
 						</div>
 					</div>
-					{#each filteredDealCancellations.slice(0, displayLimit) as dc (dc.id)}
+					{#each filteredDealCancellations.slice(0, displayLimit) as dc (`${dc.sourcePortal || ((dc.serviceType || '').toLowerCase() === 'visa' ? 'operations' : 'accounts')}-${dc.id}`)}
 						{@render dealCancellationCard(dc)}
 					{/each}
 				</div>
